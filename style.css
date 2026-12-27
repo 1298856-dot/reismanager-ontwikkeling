@@ -256,3 +256,23 @@
  .section-tabs{margin-bottom:8px}
  .section-tabs button{font-size:.87rem;padding:7px}
 }
+
+.cloud-setting{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}.cloud-review{overflow-wrap:anywhere}.cloud-review h4{margin:12px 0 6px}.cloud-review ul{padding-left:20px;margin:6px 0 12px}.cloud-review li{margin:8px 0}.cloud-conflict-card{border:1px solid var(--line);background:white;border-radius:10px;margin:10px 0;padding:12px}.cloud-conflict-card p{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}.cloud-setting button{margin-top:8px}
+
+/* v0.2: compact rule and route details; keep controls usable at narrow widths. */
+.day-map{margin:.5rem 0;padding:.6rem .75rem;border:1px solid #d5e0dc;border-radius:10px;background:#f4f8f6}
+.day-map summary{cursor:pointer;font-weight:650;color:#176b58}
+.day-map small,.rule-row small{display:block;overflow-wrap:anywhere}
+.day-map .toolbar{margin-top:.5rem}
+.route-alert{color:#8e302b;font-weight:650}
+.rule-row{flex-wrap:wrap;gap:.45rem}
+.rule-row .grow{min-width:0;flex:1 1 13rem}
+@media(max-width:780px){
+ .rule-row .grow{flex-basis:100%}
+ .rule-row button{min-height:44px;white-space:normal;flex:1 1 auto}
+ .day-map .toolbar{display:flex;flex-wrap:wrap;gap:.4rem}
+ .day-map .map-link{flex:1 1 7rem;text-align:center}
+ .travel-connector .grow{min-width:0;overflow-wrap:anywhere}
+ .travel-connector .map-link{white-space:normal}
+ .dialog .form-grid>.field{min-width:0}
+}

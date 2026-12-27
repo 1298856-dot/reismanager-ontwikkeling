@@ -18,13 +18,14 @@ const ReisArchive=(()=>{
    if(await ReisStorage.sha(text(JSON.stringify(b.payload)))!==b.checksum)throw Error('Back-upcontrole mislukt');
    await ReisStorage.split(b.payload);return b.payload;
  }
- async function tripZip(trip,events=[]){
+ async function tripZip(trip,events=[],publicSource=null){
    const t=JSON.parse(JSON.stringify(trip)),root=safeName(t.name)+'/',entries=[];
+   delete t.excludedOld;
    const put=(name,data)=>entries.push([root+name,typeof data==='string'?text(data):data]);
    put('00-Overzicht/Reis.txt',t.name+'\nBestemming: '+(t.dest||'')+'\nVertrek: '+(t.start||'')+'\nTerug: '+(t.end||'')+'\n\nFictieve ontwikkelgegevens. Dit archief is niet versleuteld.\n');
    put('01-Planning/Dagprogramma.csv',csv(events,['date','time','title','detail','stage','address','fromAddress','toAddress','bookedVia','bookingPhone','ref','distance','durationMinutes']));
    put('01-Planning/Reisgenoten.csv',csv([{id:'Ikzelf',name:t.selfName||'Ikzelf'},...(t.partner?[{id:'Partner',name:t.partnerName||'Partner'}]:[]),...(t.extraPeople||[])],['id','name']));
-   put('01-Planning/Tussenroutes.csv',csv(t.routeSegments||[],['id','date','fromEvent','toEvent','mode','minutes','km']));
+   put('01-Planning/Tussenroutes.csv',csv(t.routeSegments||[],['id','date','fromEvent','toEvent','from','to','mode','minutes','km','source','measured','buffer','sameZone','needsReview','note']));
    put('02-Voorbereidingen/Taken.csv',csv(t.records.filter(r=>r.kind==='task'),['label','phase','due','dueTime','owner','done','parentKey','retired']));
    put('03-Paklijst/Spullen.csv',csv(t.records.filter(r=>r.kind==='item'),['label','qty','unit','cat','owner','bag','pouch','done','retired']));
    put('03-Paklijst/Onderweg-kopen.csv',csv(t.shopping,['title','place','done']));
@@ -44,6 +45,7 @@ const ReisArchive=(()=>{
    put('09-Internationaal-geld-SOS/Zorg.csv',csv(t.healthRecords||[],['owner','kind','name','date']));
    put('09-Internationaal-geld-SOS/Verzekering.csv',csv(t.insuranceRecords||[],['owner','name']));
    put('09-Internationaal-geld-SOS/SOS.csv',csv(t.sosRecords||t.sosContacts||[],['scope','name','phone','address','website']));
+   if(publicSource)put('09-Internationaal-geld-SOS/Openbare-BZ-bronmomentopname.json',JSON.stringify(publicSource,null,2));
    put('99-Backup/Reis.json',JSON.stringify(t,null,2));
    const manifest=[];for(const [path,bytes] of entries)manifest.push({path,bytes:bytes.length,sha256:await ReisStorage.sha(bytes)});
    put('99-Backup/Manifest.json',JSON.stringify({format:'reismanager-dev-trip-archive',schema:1,created:new Date().toISOString(),entries:manifest},null,2));

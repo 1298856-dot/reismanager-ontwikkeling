@@ -37,6 +37,11 @@ const ReisStorage = (() => {
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts','pouchNames','bags','suppressed'])if(!Array.isArray(t[k]))throw Error('Ontbrekende lijst '+k);
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts'])if(t[k].some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw Error('Ongeldige lijst '+k);
       for(const k of ['pouchNames','bags','suppressed'])if(t[k].some(x=>typeof x!=='string'))throw Error('Ongeldige lijst '+k);
+      if(t.customRules!==undefined){
+        if(!Array.isArray(t.customRules)||t.customRules.length>500)throw Error('Ongeldige lijst eigen regels');
+        const ruleIds=new Set();
+        for(const r of t.customRules){if(!r||typeof r.id!=='string'||!r.id||ruleIds.has(r.id)||!['item','task'].includes(r.kind)||typeof r.label!=='string'||!['always','profile','transport','stay','climate','activity','country'].includes(r.condition)||typeof r.value!=='string'||typeof r.owner!=='string'||typeof r.active!=='boolean'||!Number.isInteger(r.version)||r.version<1)throw Error('Ongeldige eigen regel');ruleIds.add(r.id);if(r.kind==='item'&&r.qty!==null&&(!Number.isInteger(r.qty)||r.qty<1||r.qty>999))throw Error('Ongeldig aantal in eigen regel')}
+      }
       if(t.notes.some(n=>['Legitimatie','Betaalmiddelen','Gezondheid','Reisverzekering'].includes(n.category)))throw Error('Gevoelige notitie uitgesloten');
       const docs=new Set();
       for(const d of t.docs){if(typeof d.id!=='string'||!d.id||docs.has(d.id)||['Legitimatie','Betaalmiddelen'].includes(d.category))throw Error('Ongeldig document');docs.add(d.id);if(d.data&&['Gezondheid','Reisverzekering'].includes(d.category))throw Error('Gevoelige bijlage uitgesloten')}
@@ -79,5 +84,33 @@ const ReisStorage = (() => {
     try{await done}catch(e){if(conflict)throw Error('Een ander venster heeft nieuwere gegevens opgeslagen. Exporteer eerst je wijzigingen; herlaad daarna.');throw e}
     return expected+1;
   }
-  return {open,load,write,split,join,sha,fromData,toData,verifyShape,schema};
+  // Checkpoint exact original backups, independent of the current workspace.
+  // Never delete recovery rows during normal writes or demo reset.
+  async function saveRecovery(db,record,expected){
+    if(!record||typeof record.id!=='string'||!/^recovery:[a-zA-Z0-9-]+$/.test(record.id)||!record.local||!record.remote||!record.base)throw Error('Ongeldige conflictkopie');
+    const tx=db.transaction(['workspace'],'readwrite'),done=complete(tx),ws=tx.objectStore('workspace');let why='';
+    const current=ws.get('current');
+    current.onsuccess=()=>{
+      if(current.result?.revision!==expected){why='Lokale revisie gewijzigd';tx.abort();return}
+      const q=ws.getAllKeys();
+      q.onsuccess=()=>{
+        if(q.result.some(k=>k===record.id)){why='Conflictkopie bestaat al';tx.abort();return}
+        if(q.result.filter(k=>String(k).startsWith('recovery:')).length>=10){why='Limiet van tien lokale conflictkopieën bereikt. Geen samenvoeging uitgevoerd';tx.abort();return}
+        ws.put(record,record.id);
+      };
+    };
+    try{await done}catch(e){throw Error(why||e.message||'Conflictkopie niet bewaard')}
+  }
+  async function recoveryKeys(db){
+    const tx=db.transaction(['workspace'],'readonly'),done=complete(tx);
+    const [keys]=await Promise.all([request(tx.objectStore('workspace').getAllKeys()),done]);
+    return keys.filter(k=>typeof k==='string'&&k.startsWith('recovery:'));
+  }
+  async function getRecovery(db,key){
+    if(typeof key!=='string'||!key.startsWith('recovery:'))throw Error('Ongeldige conflictkopie');
+    const tx=db.transaction(['workspace'],'readonly'),done=complete(tx);
+    const [record]=await Promise.all([request(tx.objectStore('workspace').get(key)),done]);
+    if(!record||record.id!==key)throw Error('Conflictkopie niet gevonden');return record;
+  }
+  return {open,load,write,split,join,sha,fromData,toData,verifyShape,schema,saveRecovery,recoveryKeys,getRecovery};
 })();

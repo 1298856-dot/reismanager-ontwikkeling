@@ -103,6 +103,7 @@ const ReisCloud=(()=>{
    const restored=await ReisStorage.join(m.workspace,files);if(await hash(restored)!==row[3])throw Error('Cloudinhoud wijkt af.');return snapshot(restored)
  }
  async function upload(p,sheet,reg,s){
+   if(s.trips.some(t=>t.excludedOld?.length))throw Error('Oude uitgesloten demo-items mogen niet naar de cloud.');
    if(reg.map.size>=500)throw Error('Revisielimiet bereikt.');
    const h=await hash(s),parent=reg.head?.[1]||'ROOT',revision=await rev(parent,h),{workspace,files}=await ReisStorage.split(snapshot(s));limits(files);
    const descriptors=[];
@@ -115,12 +116,111 @@ const ReisCloud=(()=>{
    const latest=await log(await p.rows(sheet));if(latest.head?.[1]!==revision)throw Error('Nieuwe cloudrevisie niet bevestigd.');
    return row;
  }
- async function sync(p,sheet,link,s,allowInitial=false){
+ // Compare immutable common base, local and register head. Independent changes
+ // become a proposal, never an implicit write. Related trip fields are one block.
+ const eq=(a,b)=>a===undefined||b===undefined?a===b:canonical(a)===canonical(b);
+ const cp=x=>x===undefined?undefined:copy(x);
+ function keyed(a,label){
+   if(!Array.isArray(a))throw Error('Ongeldige lijst: '+label);
+   const m=new Map();for(const x of a){if(!x||typeof x.id!=='string'||!x.id||m.has(x.id))throw Error('Dubbele of ontbrekende ID: '+label);m.set(x.id,x)}return m;
+ }
+ const tripRest=t=>Object.fromEntries(Object.entries(t).filter(([k])=>!['notes','docs'].includes(k)));
+ const linkKeys=t=>new Set(['trip',...t.legs.map(x=>'leg:'+x.id),...t.stays.map(x=>'stay:'+x.id),...t.activities.map(x=>'activity:'+x.id),...t.records.filter(x=>x.kind==='task'&&!x.retired).map(x=>'task:'+x.id)]);
+ function summary(x){
+   if(x===undefined)return 'Verwijderd';
+   if(Array.isArray(x))return x.length+' onderdeel/onderdelen';
+   if(x&&typeof x==='object')return String(x.title||x.name||x.label||'Gegevens')+(x.body?' — '+x.body:'')+(x.fileName?' · '+x.fileName:'');
+   return String(x);
+ }
+ const fieldNames={name:'naam',start:'vertrekdatum',end:'terugdatum',legs:'vervoer',stays:'verblijven',activities:'activiteiten',records:'taken en spullen',notes:'notities',docs:'documenten',central:'bibliotheek',shopping:'aankopen',extraPeople:'reisgezelschap',healthRecords:'gezondheidsgegevens',insuranceRecords:'verzekeringen',sosContacts:'noodcontacten',routeSegments:'routes',bags:'bagage',pouchNames:'pouches',data:'bestandsinhoud',body:'tekst',title:'titel',link:'koppeling',additionalLinks:'extra koppelingen'};
+ function describe(b,v){
+   if(b===undefined||v===undefined)return summary(v);
+   if(!b||!v||typeof b!=='object'||typeof v!=='object'||Array.isArray(b)||Array.isArray(v))return summary(v);
+   const fields=[...new Set([...Object.keys(b),...Object.keys(v)])].filter(k=>!eq(b[k],v[k])).map(k=>fieldNames[k]||k);
+   return summary(v)+(fields.length?' · Gewijzigd: '+fields.join(', '):'');
+ }
+ function merge(base,local,remote,choices={}){
+   const conflicts=[],changes=[],issues=[];
+   const record=(path,label,b,l,r,keepBoth=false)=>{
+     if(eq(l,r))return cp(l);
+     if(eq(l,b)){changes.push({label,side:'Cloud',detail:describe(b,r)});return cp(r)}
+     if(eq(r,b)){changes.push({label,side:'Dit apparaat',detail:describe(b,l)});return cp(l)}
+     const key=JSON.stringify(path);const choice=choices[key];
+     conflicts.push({key,label,local:describe(b,l),remote:describe(b,r),localExists:l!==undefined,remoteExists:r!==undefined,keepBoth,choice:['local','remote',...(keepBoth?['both']:[])].includes(choice)?choice:''});
+     return cp(choice==='local'?l:r);
+   };
+   function array(path,label,b,l,r,mergeItem){
+     const B=keyed(b,label),L=keyed(l,label),R=keyed(r,label),out=[];
+     // Keep the cloud order; append device-only entries in their local order.
+     for(const id of new Set([...R.keys(),...L.keys(),...B.keys()])){
+       const x=mergeItem([...path,id],label,B.get(id),L.get(id),R.get(id));
+       if(x!==undefined){if(Array.isArray(x))out.push(...x);else out.push(x)}
+     }return out;
+   }
+   function attachments(path,label,b,l,r){
+     return array(path,label,b,l,r,(p,n,B,L,R)=>{
+       const title=n+' · '+String((L||R||B).title||'Zonder titel');
+       // Same attachment changed differently: ask which version to use
+       // or retain both as independent entries with a deterministic new ID.
+       const both=!!L&&!!R&&!eq(L,R)&&!eq(L,B)&&!eq(R,B);
+       const result=record(p,title,B,L,R,both);
+       if(both&&choices[JSON.stringify(p)]==='both'){
+         const id=L.id+'-conflict-local';
+         if([B,L,R].some(x=>x?.id===id))throw Error('Conflictkopie-ID niet uniek.');
+         return [cp(R),{...cp(L),id}];
+       }return result;
+     })
+   }
+   function mergeTrip(path,label,b,l,r){
+     const name='Reis · '+String((l||r||b).name);
+     if(!b||!l||!r||eq(l,r)||eq(l,b)||eq(r,b))return record(path,name,b,l,r);
+     const rb=tripRest(b),rl=tripRest(l),rr=tripRest(r);
+     const rest=record([...path,'reisgegevens'],name+' · samenhangende reisgegevens (planning, taken, spullen, instellingen)',rb,rl,rr);
+     const notes=attachments([...path,'notes'],name+' · notitie',b.notes,l.notes,r.notes);
+     const docs=attachments([...path,'docs'],name+' · document',b.docs,l.docs,r.docs);
+     const t={...rest,notes,docs};
+     keyed(notes,name+' notities');keyed(docs,name+' documenten');
+     const valid=linkKeys(t),prior=new Set([...linkKeys(b),...linkKeys(l),...linkKeys(r)]);
+     for(const d of [...notes,...docs]){
+       const keys=[d.link||'trip',...(Array.isArray(d.additionalLinks)?d.additionalLinks:[])];
+       if(keys.some(k=>prior.has(k)&&!valid.has(k)))issues.push('Ontbrekende koppeling bij '+String(d.title||'document/notitie')+'.');
+     }
+     return t;
+   }
+   const trips=array(['trips'],'Reizen',base.trips,local.trips,remote.trips,mergeTrip);
+   // Bibliotheek kan relaties met reizen bevatten: houd de volledige bibliotheek
+   // en haar relaties als blok, niet willekeurig verschillende records mengen.
+   const central=record(['central'],'Centrale bibliotheek',base.central,local.central,remote.central);
+   let candidate=null;
+   try{if(!trips.length)throw Error('Samenvoeging zou geen reis overhouden.');candidate=snapshot({trips,central});ReisStorage.verifyShape(candidate)}catch(e){issues.push(e.message);candidate=null}
+   return {candidate,changes,conflicts,issues,complete:conflicts.every(x=>x.choice)&&!issues.length&&!!candidate};
+ }
+ async function conflict(p,sheet,link,s){
+   const reg=await log(await p.rows(sheet)),h=await hash(s);
+   if(!link||!reg.head||!reg.map.has(link.base)||reg.map.get(link.base)[3]!==link.hash)throw Error('Gemeenschappelijke basis ontbreekt.');
+   if(h===link.hash||reg.head[1]===link.base||reg.head[3]===h)throw Error('Geen afwijkende wijzigingen meer. Synchroniseer normaal.');
+   const base=await download(p,sheet,reg.map.get(link.base)),remote=await download(p,sheet,reg.head),local=snapshot(s);
+   const latest=await log(await p.rows(sheet));if(latest.head?.[1]!==reg.head[1])throw Error('Cloud intussen gewijzigd. Bekijk opnieuw.');
+   return {sheet,baseRow:link.base,head:reg.head[1],localHash:h,base,remote,local};
+ }
+ async function resolve(p,sheet,link,s,review,choices){
+   // Reload and verify all three versions; never trust a stale on-screen proposal.
+   const c=await conflict(p,sheet,link,s);
+   if(c.head!==review.head||c.baseRow!==review.baseRow||c.localHash!==review.localHash)throw Error('Versies gewijzigd. Bekijk het conflict opnieuw.');
+   const m=merge(c.base,c.local,c.remote,choices);
+   if(!m.complete)throw Error(m.issues.length?'Samenvoeging niet veilig: '+m.issues.join(' '):'Maak voor alle overlappende wijzigingen een keuze.');
+   const reg=await log(await p.rows(sheet));if(reg.head?.[1]!==c.head)throw Error('Cloud intussen gewijzigd. Bekijk opnieuw.');
+   const h=await hash(m.candidate);
+   if(h===reg.head[3])return {mode:'resolved',row:reg.head,state:m.candidate};
+   const row=await upload(p,sheet,reg,m.candidate);return {mode:'resolved',row,state:m.candidate};
+ }
+ async function sync(p,sheet,link,s,allowInitial=false,skipConfirmedEqual=false){
    const reg=await log(await p.rows(sheet)),h=await hash(s),mode=plan(reg,link,h);
+   if(mode==='equal'&&skipConfirmedEqual&&reg.head[1]===link?.base)return {mode:'unchanged',row:reg.head,state:snapshot(s)};
    if(mode==='initial'&&!allowInitial)throw Error('Leeg testregister; maak vanaf het bronapparaat een nieuwe testwerkruimte.');
    if(mode==='initial'||mode==='push'){const row=await upload(p,sheet,reg,s);return {mode,row,state:snapshot(s)}}
    const restored=await download(p,sheet,reg.head),latest=await log(await p.rows(sheet));if(latest.head?.[1]!==reg.head[1])throw Error('Cloud intussen gewijzigd. Probeer opnieuw.');
    return {mode,row:reg.head,state:restored};
  }
- return {FORMAT,HEADER,canonical,fingerprint,hash,rev,log,plan,loadGIS,authorize,disconnect,connected,account:()=>connected()?account:null,list,create,checkSheet,api,sync};
+ return {FORMAT,HEADER,canonical,fingerprint,hash,rev,log,plan,loadGIS,authorize,disconnect,connected,account:()=>connected()?account:null,list,create,checkSheet,api,sync,conflict,merge,resolve};
 })();

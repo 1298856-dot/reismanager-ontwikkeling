@@ -1,19 +1,8 @@
 "use strict";
-// Development storage: isolated database name, not a separate security origin.
+// Data-format and attachment validation only; plaintext storage API removed from web root.
 const ReisStorage = (() => {
-  const name = 'reismanager-ontwikkeling-v1';
-  const schema = 1;
-  const mimetypes = {PDF:'application/pdf',PNG:'image/png',JPEG:'image/jpeg',TXT:'text/plain'};
-  const request = r => new Promise((resolve,reject) => {r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
-  const complete = tx => new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Transactie afgebroken'));tx.onerror=()=>{}});
-  function open(){
-    return new Promise((resolve,reject)=>{
-      const r=indexedDB.open(name,schema);
-      r.onupgradeneeded=()=>{const db=r.result;db.createObjectStore('workspace');db.createObjectStore('files');};
-      r.onsuccess=()=>{const db=r.result;db.onversionchange=()=>db.close();resolve(db)};
-      r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Sluit andere vensters van Reismanager'));
-    });
-  }
+  const schema=1;
+  const mimetypes={PDF:'application/pdf',PNG:'image/png',JPEG:'image/jpeg',TXT:'text/plain'};
   async function sha(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('')}
   function fromData(data, type){
     const m=/^data:([^;,]*);base64,([A-Za-z0-9+/]*={0,2})$/.exec(data||'');
@@ -31,12 +20,26 @@ const ReisStorage = (() => {
     function safe(x,depth=0){if(depth>40)throw Error('Gegevens te diep genest');if(x&&typeof x==='object'){for(const k of Object.keys(x)){if(['__proto__','constructor','prototype'].includes(k))throw Error('Ongeldige sleutel');safe(x[k],depth+1)}}}
     safe(s);
     if(s.central.some(x=>!x||typeof x.id!=='string'||!x.data||typeof x.data!=='object'))throw Error('Ongeldig bibliotheekitem');
+    const profileBases=['Zelf samenstellen','Rondreis','Stedentrip','Weekend'];
+    const validProfile=p=>{
+      if(!p||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||!profileBases.includes(p.base)||!Number.isInteger(p.version)||p.version<1||!Array.isArray(p.entries)||p.entries.length>500)throw Error('Ongeldig reisprofiel');
+      const entryIds=new Set();
+      for(const e of p.entries){
+        if(!e||typeof e.id!=='string'||!e.id||entryIds.has(e.id)||!['task','item'].includes(e.kind)||typeof e.label!=='string'||!e.label.trim()||e.label.length>100||!['Ikzelf','Samen','Partner'].includes(e.owner))throw Error('Ongeldig profielonderdeel');entryIds.add(e.id);
+        if(e.kind==='task'&&!['Ruim voor vertrek','Enkele weken voor vertrek','Kort voor vertrek','Vertrekdag','Onderweg','Thuiskomst'].includes(e.phase))throw Error('Ongeldige profielfase');
+        if(e.kind==='item'&&((e.qty!==null&&(!Number.isInteger(e.qty)||e.qty<0||e.qty>999))||!['stuk','paar','set','lijst',''].includes(e.unit)||!['Kleding','Gezondheid','Documenten','Elektronica','Toiletartikelen','Onderweg','Schoenen','Honden','Verblijf','Overig'].includes(e.cat)))throw Error('Ongeldig profielvoorwerp');
+      }
+    };
+    const profileIds=new Set();
+    for(const x of s.central.filter(x=>x.type==='travel-profile')){if(!x.id||profileIds.has(x.id))throw Error('Dubbel reisprofiel');profileIds.add(x.id);validProfile(x.data)}
     const ids=new Set();
     for(const t of s.trips){
       if(typeof t.id!=='string'||!t.id||ids.has(t.id)||typeof t.name!=='string')throw Error('Ongeldige reis');ids.add(t.id);
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts','pouchNames','bags','suppressed'])if(!Array.isArray(t[k]))throw Error('Ontbrekende lijst '+k);
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts'])if(t[k].some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw Error('Ongeldige lijst '+k);
       for(const k of ['pouchNames','bags','suppressed'])if(t[k].some(x=>typeof x!=='string'))throw Error('Ongeldige lijst '+k);
+      if(t.profileSnapshot!==undefined){validProfile(t.profileSnapshot);if(typeof t.profileSnapshot.id!=='string'||!t.profileSnapshot.id||t.profile!=='prof:'+t.profileSnapshot.id)throw Error('Ongeldige reisprofielkopie')}
+      for(const r of t.records)if(r.profileLinks!==undefined&&(!Array.isArray(r.profileLinks)||r.profileLinks.some(k=>typeof k!=='string'||!k.startsWith('profile-entry:'))))throw Error('Ongeldige profielkoppeling');
       if(t.customRules!==undefined){
         if(!Array.isArray(t.customRules)||t.customRules.length>500)throw Error('Ongeldige lijst eigen regels');
         const ruleIds=new Set();
@@ -65,52 +68,5 @@ const ReisStorage = (() => {
     }
     if(needed.size!==files.length)throw Error('Onverwachte bijlagegegevens');return workspace;
   }
-  async function load(db){
-    const tx=db.transaction(['workspace','files'],'readonly'),done=complete(tx);
-    const [row,files]=await Promise.all([request(tx.objectStore('workspace').get('current')),request(tx.objectStore('files').getAll()),done]);
-    if(!row){if(files.length)throw Error('Losse bestanden gevonden');return {revision:0,state:null}}
-    if(row.schema!==schema||!Number.isSafeInteger(row.revision)||row.revision<1)throw Error('Onbekende databaseversie');
-    return {revision:row.revision,state:await join(row.workspace,files)};
-  }
-  async function write(db,s,expected){
-    const {workspace,files}=await split(s);
-    const tx=db.transaction(['workspace','files'],'readwrite'),done=complete(tx),ws=tx.objectStore('workspace'),bs=tx.objectStore('files');
-    let conflict=false;
-    const r=ws.get('current');
-    r.onsuccess=()=>{
-      if((r.result?.revision||0)!==expected){conflict=true;tx.abort();return}
-      ws.put({schema,revision:expected+1,workspace},'current');bs.clear();for(const f of files)bs.put(f,f.key);
-    };
-    try{await done}catch(e){if(conflict)throw Error('Een ander venster heeft nieuwere gegevens opgeslagen. Exporteer eerst je wijzigingen; herlaad daarna.');throw e}
-    return expected+1;
-  }
-  // Checkpoint exact original backups, independent of the current workspace.
-  // Never delete recovery rows during normal writes or demo reset.
-  async function saveRecovery(db,record,expected){
-    if(!record||typeof record.id!=='string'||!/^recovery:[a-zA-Z0-9-]+$/.test(record.id)||!record.local||!record.remote||!record.base)throw Error('Ongeldige conflictkopie');
-    const tx=db.transaction(['workspace'],'readwrite'),done=complete(tx),ws=tx.objectStore('workspace');let why='';
-    const current=ws.get('current');
-    current.onsuccess=()=>{
-      if(current.result?.revision!==expected){why='Lokale revisie gewijzigd';tx.abort();return}
-      const q=ws.getAllKeys();
-      q.onsuccess=()=>{
-        if(q.result.some(k=>k===record.id)){why='Conflictkopie bestaat al';tx.abort();return}
-        if(q.result.filter(k=>String(k).startsWith('recovery:')).length>=10){why='Limiet van tien lokale conflictkopieën bereikt. Geen samenvoeging uitgevoerd';tx.abort();return}
-        ws.put(record,record.id);
-      };
-    };
-    try{await done}catch(e){throw Error(why||e.message||'Conflictkopie niet bewaard')}
-  }
-  async function recoveryKeys(db){
-    const tx=db.transaction(['workspace'],'readonly'),done=complete(tx);
-    const [keys]=await Promise.all([request(tx.objectStore('workspace').getAllKeys()),done]);
-    return keys.filter(k=>typeof k==='string'&&k.startsWith('recovery:'));
-  }
-  async function getRecovery(db,key){
-    if(typeof key!=='string'||!key.startsWith('recovery:'))throw Error('Ongeldige conflictkopie');
-    const tx=db.transaction(['workspace'],'readonly'),done=complete(tx);
-    const [record]=await Promise.all([request(tx.objectStore('workspace').get(key)),done]);
-    if(!record||record.id!==key)throw Error('Conflictkopie niet gevonden');return record;
-  }
-  return {open,load,write,split,join,sha,fromData,toData,verifyShape,schema,saveRecovery,recoveryKeys,getRecovery};
+  return {split,join,sha,fromData,toData,verifyShape,schema};
 })();

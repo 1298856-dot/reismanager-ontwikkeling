@@ -1,0 +1,126 @@
+"use strict";
+// Experimental private workspace snapshots; no credentials persisted, no delete/update of revisions.
+const ReisCloud=(()=>{
+ const FORMAT='reismanager-sync-v1',TAB='Reismanager_test_v1',SCOPE='https://www.googleapis.com/auth/drive.file';
+ const HEADER=['protocol','revision','parent','contentHash','manifestId','manifestHash','created'];
+ const MAX=50, TOTAL=10000000, MANIFEST=4000000;
+ const enc=new TextEncoder(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(x);
+ const copy=x=>JSON.parse(JSON.stringify(x));
+ function canonical(x){if(x===null||typeof x!=='object')return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(canonical).join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}'}
+ function content(s){return {trips:s.trips,central:s.central}}
+ const fingerprint=s=>canonical(copy(content(s)));
+ const hash=s=>ReisStorage.sha(enc.encode(fingerprint(s)));
+ const rev=(parent,h)=>ReisStorage.sha(enc.encode(parent+'\n'+h));
+ function snapshot(s){const c=copy(content(s));return {...c,active:c.trips[0].id,page:'overview',offline:false,lastSync:'',updated:false}}
+ function limits(files){if(files.length>MAX||files.reduce((n,f)=>n+f.bytes.length,0)>TOTAL)throw Error('Cloudtestlimiet: 50 bijlagen, 10 MB totaal.')}
+ async function log(rows){
+   if(!Array.isArray(rows)||canonical(rows[0])!==canonical(HEADER)||rows.length>501)throw Error('Onbekend of te groot revisieregister.');
+   const map=new Map();
+   for(const r of rows.slice(1)){
+     if(r.length!==7||r[0]!==FORMAT||!hex(r[1])||!(r[2]==='ROOT'||hex(r[2]))||!hex(r[3])||!id(r[4])||!hex(r[5])||!Number.isFinite(Date.parse(r[6]))||await rev(r[2],r[3])!==r[1])throw Error('Ongeldige cloudrevisie.');
+     const old=map.get(r[1]);if(old){if(canonical(old)!==canonical(r))throw Error('Dubbele afwijkende cloudrevisie; synchronisatie gestopt.');continue}
+     map.set(r[1],r);
+   }
+   const parents=new Set();for(const r of map.values()){if(r[2]!=='ROOT'){if(!map.has(r[2]))throw Error('Onvolledig revisieregister.');parents.add(r[2])}}
+   for(const r of map.values()){let p=r[2],seen=new Set([r[1]]);while(p!=='ROOT'){if(seen.has(p))throw Error('Cyclische cloudrevisie.');seen.add(p);p=map.get(p)[2]}}
+   const heads=[...map.values()].filter(r=>!parents.has(r[1]));if(heads.length>1)throw Error('Conflict: verschillende cloudversies. Beide blijven behouden; niet verder synchroniseren.');
+   return {head:heads[0]||null,map};
+ }
+ function plan(reg,link,h){
+   const head=reg.head;if(!link)return head?'first-pull':'initial';
+   if(!head||!reg.map.has(link.base)||reg.map.get(link.base)[3]!==link.hash)throw Error('Eerder bevestigde cloudrevisie ontbreekt. Stop.');
+   if(head[3]===h)return 'equal';
+   if(head[1]===link.base)return 'push';
+   if(h===link.hash)return 'pull';
+   throw Error('Conflict: lokaal én in Google gewijzigd. Beide versies blijven behouden. Maak een lokale back-up.');
+ }
+ let token='',expires=0,account=null,loading=null;
+ function disconnect(){token='';expires=0;account=null}
+ const connected=()=>!!token&&Date.now()<expires&&!!account;
+ function loadGIS(){if(globalThis.google?.accounts?.oauth2)return Promise.resolve();if(!loading)loading=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;let timer=setTimeout(()=>{loading=null;s.remove();reject(Error('Google inlogscript niet beschikbaar.'))},20000);s.onload=()=>{clearTimeout(timer);resolve()};s.onerror=()=>{clearTimeout(timer);loading=null;s.remove();reject(Error('Google inlogscript niet beschikbaar.'))};document.head.appendChild(s)});return loading}
+ function authorize(client){
+   if(!globalThis.google?.accounts?.oauth2)throw Error('Google nog niet geladen. Probeer opnieuw.');
+   if(!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(client))throw Error('Vul de volledige OAuth-webclient-ID in.');
+   disconnect();
+   return new Promise((resolve,reject)=>{
+     let done=false;const finish=(err,val)=>{if(done)return;done=true;clearTimeout(timer);err?reject(err):resolve(val)};
+     const timer=setTimeout(()=>{disconnect();finish(Error('Google-aanmelding verlopen.'))},120000);
+     try{const c=google.accounts.oauth2.initTokenClient({client_id:client,scope:SCOPE,include_granted_scopes:false,callback:async r=>{
+       if(done)return;
+       try{if(r.error||!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE))throw Error('Google-toegang niet verleend.');
+       token=r.access_token;expires=Date.now()+Math.max(0,Number(r.expires_in)-30)*1000;
+       const a=await req(DRIVE+'/about?fields=user(permissionId,emailAddress)');if(!a.user?.permissionId)throw Error('Google-account niet vastgesteld.');if(done)return;account={id:a.user.permissionId,email:a.user.emailAddress||''};finish(null,account);
+       }catch(e){disconnect();finish(e)}
+     },error_callback:()=>{disconnect();finish(Error('Google-aanmelding niet afgerond.'))}});c.requestAccessToken({prompt:'select_account'})}catch(e){disconnect();finish(Error('Google-aanmelding niet gestart.'))}
+   });
+ }
+ const DRIVE='https://www.googleapis.com/drive/v3',SHEETS='https://sheets.googleapis.com/v4/spreadsheets',UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
+ async function req(url,opt={},binary=false,max=MANIFEST){
+   if(!token||Date.now()>=expires){disconnect();throw Error('Verbind opnieuw met Google.')}
+   const signal=new AbortController(),timer=setTimeout(()=>signal.abort(),25000);
+   try{const r=await fetch(url,{...opt,signal:signal.signal,headers:{Authorization:'Bearer '+token,...opt.headers},cache:'no-store',redirect:'error'});
+    if(r.status===401){disconnect();throw Error('Google-aanmelding verlopen. Verbind opnieuw.')}
+    if(!r.ok)throw Error('Google-aanvraag mislukt (HTTP '+r.status+'). Controleer toegang en probeer opnieuw.');
+    if(binary){const len=Number(r.headers.get('content-length'));if(len>max)throw Error('Cloudbestand te groot.');const reader=r.body?.getReader();if(!reader){const b=new Uint8Array(await r.arrayBuffer());if(b.length>max)throw Error('Cloudbestand te groot.');return b}let chunks=[],size=0;while(true){const z=await reader.read();if(z.done)break;size+=z.value.length;if(size>max){await reader.cancel();throw Error('Cloudbestand te groot.')}chunks.push(z.value)}const out=new Uint8Array(size);let off=0;for(const z of chunks){out.set(z,off);off+=z.length}return out}
+    return await r.json();
+   }catch(e){if(e.name==='AbortError')throw Error('Google-aanvraag verlopen; synchronisatie niet bevestigd.');throw e}finally{clearTimeout(timer)}
+ }
+ const json=(method,obj)=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
+ const metaFields='id,name,mimeType,ownedByMe,shared,trashed,appProperties,size';
+ const props=(kind,sheet)=>({reismanager:FORMAT,kind,...(sheet?{workspace:sheet}:{})});
+ async function metadata(file){if(!id(file))throw Error('Ongeldig bestand-ID.');return req(DRIVE+'/files/'+file+'?fields='+encodeURIComponent(metaFields))}
+ function checkMeta(m,kind,sheet){if(!m.ownedByMe||m.shared!==false||m.trashed!==false||m.appProperties?.reismanager!==FORMAT||m.appProperties?.kind!==kind||(sheet&&m.appProperties?.workspace!==sheet))throw Error('Bestand is niet een eigen, ongedeelde Reismanager-testbron.')}
+ async function checkSheet(sheet){const m=await metadata(sheet);checkMeta(m,'register');if(m.mimeType!=='application/vnd.google-apps.spreadsheet')throw Error('Ongeldig testregister.');return m}
+ async function list(){
+   const q="trashed = false and 'me' in owners and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='reismanager' and value='"+FORMAT+"' } and appProperties has { key='kind' and value='register' }";
+   const r=await req(DRIVE+'/files?'+new URLSearchParams({q,fields:'nextPageToken,files('+metaFields+')',pageSize:'100',spaces:'drive'}));if(r.nextPageToken)throw Error('Te veel testregisters.');
+   return (r.files||[]).filter(m=>{try{checkMeta(m,'register');return id(m.id)}catch{return false}});
+ }
+ async function create(){
+   const r=await req(SHEETS,json('POST',{properties:{title:'Reismanager TEST '+new Date().toISOString().slice(0,16).replace('T',' ')},sheets:[{properties:{title:TAB},data:[{startRow:0,startColumn:0,rowData:[{values:HEADER.map(stringValue=>({userEnteredValue:{stringValue}}))}]}]}]}));
+   if(!id(r.spreadsheetId))throw Error('Testregister niet bevestigd.');
+   const m=await req(DRIVE+'/files/'+r.spreadsheetId+'?fields='+encodeURIComponent(metaFields),json('PATCH',{appProperties:props('register')}));
+   checkMeta(m,'register');return r.spreadsheetId;
+ }
+ const range=encodeURIComponent(TAB+'!A1:G502');
+ async function rows(sheet){await checkSheet(sheet);const r=await req(SHEETS+'/'+sheet+'/values/'+range);return r.values||[]}
+ async function append(sheet,row){await checkSheet(sheet);await req(SHEETS+'/'+sheet+'/values/'+encodeURIComponent(TAB+'!A:G')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',json('POST',{values:[row]}))}
+ async function put(sheet,kind,bytes){
+   const b='reismanager_'+crypto.randomUUID().replaceAll('-',''),type='application/octet-stream';
+   const metadata={name:'Reismanager TEST '+kind+' '+crypto.randomUUID(),mimeType:type,appProperties:props(kind,sheet)};
+   const body=new Blob(['--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+b+'\r\nContent-Type: '+type+'\r\n\r\n',bytes,'\r\n--'+b+'--\r\n'],{type:'multipart/related; boundary='+b});
+   const m=await req(UPLOAD+'?uploadType=multipart&fields='+encodeURIComponent(metaFields),{method:'POST',headers:{'Content-Type':body.type},body});checkMeta(m,kind,sheet);if(!id(m.id))throw Error('Cloudbestand niet bevestigd.');return m.id;
+ }
+ async function get(sheet,kind,file,max){const m=await metadata(file);checkMeta(m,kind,sheet);if(!Number.isSafeInteger(Number(m.size))||Number(m.size)<1||Number(m.size)>max)throw Error('Cloudbestand buiten testlimiet.');const bytes=await req(DRIVE+'/files/'+file+'?alt=media',{},true,max);if(bytes.length!==Number(m.size))throw Error('Cloudbestand onvolledig.');return bytes}
+ const api={rows,append,put,get};
+ async function download(p,sheet,row){
+   const bytes=await p.get(sheet,'manifest',row[4],MANIFEST);
+   if(bytes.length>MANIFEST||await ReisStorage.sha(bytes)!==row[5])throw Error('Cloudmanifest beschadigd.');
+   const m=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+   if(m.format!==FORMAT||m.sheet!==sheet||m.revision!==row[1]||m.parent!==row[2]||m.hash!==row[3]||!Array.isArray(m.files)||m.files.length>MAX)throw Error('Ongeldig cloudmanifest.');
+   let total=0;const keys=new Set(),files=[];
+   for(const f of m.files){if(typeof f.key!=='string'||keys.has(f.key)||!id(f.id)||!hex(f.hash)||!Number.isInteger(f.size)||f.size<1||f.size>500000||(total+=f.size)>TOTAL)throw Error('Ongeldige bijlageverwijzing.');keys.add(f.key);const bytes=await p.get(sheet,'binary',f.id,f.size);if(bytes.length!==f.size||await ReisStorage.sha(bytes)!==f.hash)throw Error('Cloudbijlage beschadigd.');files.push({key:f.key,hash:f.hash,bytes})}
+   const restored=await ReisStorage.join(m.workspace,files);if(await hash(restored)!==row[3])throw Error('Cloudinhoud wijkt af.');return snapshot(restored)
+ }
+ async function upload(p,sheet,reg,s){
+   if(reg.map.size>=500)throw Error('Revisielimiet bereikt.');
+   const h=await hash(s),parent=reg.head?.[1]||'ROOT',revision=await rev(parent,h),{workspace,files}=await ReisStorage.split(snapshot(s));limits(files);
+   const descriptors=[];
+   for(const f of files){const file=await p.put(sheet,'binary',f.bytes);descriptors.push({key:f.key,id:file,hash:f.hash,size:f.bytes.length})}
+   const bytes=enc.encode(JSON.stringify({format:FORMAT,sheet,revision,parent,hash:h,workspace,files:descriptors}));if(bytes.length>MANIFEST)throw Error('Cloudmanifest buiten testlimiet.');
+   const manifest=await p.put(sheet,'manifest',bytes),row=[FORMAT,revision,parent,h,manifest,await ReisStorage.sha(bytes),new Date().toISOString()];
+   await download(p,sheet,row);
+   const check=await log(await p.rows(sheet));if(check.head?.[1]!==reg.head?.[1])throw Error('Cloud intussen gewijzigd. Niets aan revisieregister toegevoegd. Probeer opnieuw.');
+   await p.append(sheet,row);
+   const latest=await log(await p.rows(sheet));if(latest.head?.[1]!==revision)throw Error('Nieuwe cloudrevisie niet bevestigd.');
+   return row;
+ }
+ async function sync(p,sheet,link,s,allowInitial=false){
+   const reg=await log(await p.rows(sheet)),h=await hash(s),mode=plan(reg,link,h);
+   if(mode==='initial'&&!allowInitial)throw Error('Leeg testregister; maak vanaf het bronapparaat een nieuwe testwerkruimte.');
+   if(mode==='initial'||mode==='push'){const row=await upload(p,sheet,reg,s);return {mode,row,state:snapshot(s)}}
+   const restored=await download(p,sheet,reg.head),latest=await log(await p.rows(sheet));if(latest.head?.[1]!==reg.head[1])throw Error('Cloud intussen gewijzigd. Probeer opnieuw.');
+   return {mode,row:reg.head,state:restored};
+ }
+ return {FORMAT,HEADER,canonical,fingerprint,hash,rev,log,plan,loadGIS,authorize,disconnect,connected,account:()=>connected()?account:null,list,create,checkSheet,api,sync};
+})();

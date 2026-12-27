@@ -1,5 +1,5 @@
 "use strict";
-const DEV_VERSION='0.1.2';
+const DEV_VERSION='0.1.3';
 const $=s=>document.querySelector(s);
 const uid=()=>globalThis.crypto?.randomUUID?.()||'demo-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -304,9 +304,9 @@ const trip=()=>upgrade(state.trips.find(t=>t.id===state.active)||state.trips[0])
 let db=null,revision=0,saveQueue=Promise.resolve(true),pendingWrites=0,storageMessage='Lokale gegevens openen…',lastSaved='',ready=false,storageBlocked=false,offlineReady=false,restoring=false;
 function localStatus(){return localError?'Opslagfout · niet bewaard':pendingWrites?'Lokaal bewaren…':ready?'Lokaal bewaard':'Nog niet bewaard'}
 function updateStatus(){
- const full=localStatus()+' · '+(state.offline?'Offline':'Geen cloud');
- const short=localError?'Opslagfout':pendingWrites?'Bewaren…':state.offline?'Offline':ready?'Lokaal':'Nog niet';
- if($('#sync'))$('#sync').innerHTML='<button data-action="sync" class="status-btn off'+(localError?' storage-error':'')+'" aria-label="'+esc(full)+'; opslag en synchronisatie" title="'+esc(full)+'"><span class="status-dot" aria-hidden="true"></span><span class="status-full">'+esc(full)+'</span><span class="status-short" aria-hidden="true">'+esc(short)+'</span></button>';
+ const full=localStatus()+' · '+(state.offline?'Offline':state.cloudLink?cloudLabel():'Geen cloud');
+ const short=localError?'Opslagfout':pendingWrites?'Bewaren…':state.offline?'Offline':state.cloudLink?(cloudConflict?'Conflict':cloudLabel()==='Cloud bevestigd'?'Cloud':'Sync nodig'):ready?'Lokaal':'Nog niet';
+ if($('#sync'))$('#sync').innerHTML='<button data-action="sync" class="status-btn'+(state.cloudLink&&!state.offline&&!localError&&!pendingWrites&&cloudLabel()==='Cloud bevestigd'?'':' off')+(localError?' storage-error':'')+'" aria-label="'+esc(full)+'; opslag en synchronisatie" title="'+esc(full)+'"><span class="status-dot" aria-hidden="true"></span><span class="status-full">'+esc(full)+'</span><span class="status-short" aria-hidden="true">'+esc(short)+'</span></button>';
  const el=$('#storage-detail');if(el)el.textContent=storageMessage;
 }
 function save(){
@@ -526,14 +526,14 @@ function archive(t){
 }
 function settings(t){
  return header('Instellingen','Lokale opslag, privacy en synchronisatie.')+
- '<div class="grid grid-2"><section class="card"><h2>Opslag en verbinding</h2><p id="storage-detail">'+esc(storageMessage)+'</p><p>Google is niet gekoppeld. Er wordt niet gesynchroniseerd tussen apparaten.</p>'+btn('Bekijk opslagstatus','sync','subtle')+'</section><section class="card"><h2>Privacy en gegevens</h2><p>Gebruik uitsluitend fictieve gegevens. Deze opslag is niet versleuteld door Reismanager. Geen identiteitskopieën, betaalgegevens, echte medische gegevens, reserveringen of toegangscodes.</p>'+btn('Fictieve ontwikkelgegevens herstellen','reset','danger')+'</section></div>';
+ '<div class="grid grid-2"><section class="card"><h2>Opslag en verbinding</h2><p id="storage-detail">'+esc(storageMessage)+'</p><p>Handmatige Google-synchronisatie is beschikbaar als experimentele proef.</p>'+btn('Bekijk opslagstatus','sync','subtle')+'</section><section class="card"><h2>Privacy en gegevens</h2><p>Gebruik uitsluitend fictieve gegevens. Deze opslag is niet versleuteld door Reismanager. Geen identiteitskopieën, betaalgegevens, echte medische gegevens, reserveringen of toegangscodes.</p>'+btn('Fictieve ontwikkelgegevens herstellen','reset','danger')+'</section></div>';
 }
 function render(focus=false){
  const t=trip();refreshChrome();const f={overview,context,modules,safety:safetyPage,selection,'task-selection':taskSelection,tasks,pack,dossier,documents:documentRegister,health:healthPage,emergency:emergencyQuick,planning,shopping,today,library,archive,settings}[page]||overview;$('#content').innerHTML=f(t)+(localError?'<div class="warning-box">Lokale opslag niet beschikbaar; wijzigingen zijn NIET bevestigd. Exporteer je gegevens vóór je dit venster sluit.</div>':'');state.page=page;if(focus){window.scrollTo(0,0);$('#content').focus({preventScroll:true})}
 }
 function showPage(id){if(!pageNames[id])return;if(id==='health'){safetyTab='health';id='safety'}page=id;state.page=id;save();$('#sidebar').classList.remove('open');render(true);if(id==='safety'&&safetyTab==='countries'&&typeof fetch==='function'&&!state.offline){const t=trip(),missing=t.countryCodes.filter(c=>!t.adviceLookups[c]?.status);if(missing.length)refreshAdvice(t,missing)}}
 function openModal(title,body,action=null){$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;$('#overlay').hidden=false;modalAction=action;const el=$('#modal-body').querySelector('input,select,textarea,button');(el||$('#overlay .icon-button')).focus()}
-function closeModal(){ $('#overlay').hidden=true;modalAction=null;if(responsivePending){responsivePending=false;render()} }
+function closeModal(){ if(cloudBusy)return; $('#overlay').hidden=true;modalAction=null;if(responsivePending){responsivePending=false;render()} }
 function normalizeClock(v){const x=String(v??'').trim();if(!x)return '';const m=x.match(/^(\d{1,2}):([0-9]{2})$/)||x.match(/^(\d{1,2})([0-9]{2})$/);if(!m||Number(m[1])>23||Number(m[2])>59)return null;return m[1].padStart(2,'0')+':'+m[2]}
 function modalField(name,label,value='',type='text',extra=''){if(type==='time'){type='text';extra+=' data-clock inputmode="numeric" placeholder="2335 of 23:35" maxlength="5" autocomplete="off"';}return '<div class="field"><label for="modal-'+name+'">'+esc(label)+'</label><input id="modal-'+name+'" name="'+name+'" type="'+type+'" value="'+esc(value)+'" '+extra+'></div>'}
 function modalSelect(name,label,values,value){return '<div class="field"><label for="modal-'+name+'">'+esc(label)+'</label><select id="modal-'+name+'" name="'+name+'">'+opts(values,value)+'</select></div>'}
@@ -544,21 +544,77 @@ function recordModal(kind,r=null,parent=null){
 }
 function activityModal(a=null,date='',preset=''){const t=trip();pendingFiles=[];openModal(a?'Activiteit / tussenstap bewerken':'Activiteit / tussenstap toevoegen',modalForm(modalField('title','Naam',a?.title||'','text','required maxlength="100"')+modalSelect('type','Soort',['Activiteit','Bezienswaardigheid','Voorstelling','Evenement','Restaurant','Tussenstop','Parkeerplaats','Afspraak','Overig'],a?.type||preset||'Activiteit')+modalField('place','Locatie / plaats',a?.place||'')+modalField('address','Adres',a?.address||'')+((a?.type||preset)==='Parkeerplaats'?'<div class="field full-row">'+btn('Zoek parkeerplek bij ingevulde plaats','maps-parking','subtle','type="button"')+'<small>Vul na zoeken de gekozen parkeerlocatie en het adres in.</small></div>':'')+modalField('date','Datum',a?.date||date,'date')+modalField('time','Begintijd lokaal (optioneel)',a?.time||'','time')+'<div class="field full-row"><small>Laat de tijd leeg om de bezoekvolgorde op deze dag vrij aan te passen.</small></div>'+modalField('endTime','Eindtijd lokaal',a?.endTime||'','time')+modalSelect('status','Status',['Onbekend','Voorlopig','Bevestigd'],a?.status||'Voorlopig')+modalField('ref','Boekingsreferentie (fictief)',a?.ref||'')+bookingFields(a||{})+'<div class="field full-row"><label>Bijzonderheden / boekingsinfo</label><textarea name="info" rows="3">'+esc(a?.info||'')+'</textarea></div>'+planningAttachmentFields(t,a?'activity:'+a.id:'')),async fd=>{const x=Object.fromEntries(fd);if(x.time&&x.endTime&&x.endTime<x.time){toast('Eindtijd ligt vóór begintijd; gebruik een aparte volgende-dagstap');return}await savePlanningWithAttachments(t,'activity',a,x)})}
 function noteModal(n=null,key='trip'){infoModal(n,'note',key)}
-function syncModal(){openModal('Opslag en synchronisatie','<p class="small">Ontwikkelversie '+esc(DEV_VERSION)+'</p><p>'+esc(storageMessage)+'</p><p>Netwerk: '+(state.offline?'offline':'beschikbaar (geen cloudverbinding)')+'</p><p>Offline-appcache: '+(offlineReady?'serviceworker actief; offline herstart nog testen':'nog niet bevestigd')+'</p><p>Deze versie synchroniseert niet met Google. Een andere browser of apparaat heeft een afzonderlijke lokale opslag.</p>'+btn('Gereed','close'))}
+let cloudBusy=false,cloudMessage='',cloudList=[],cloudSelected='',cloudPending=null,cloudGISReady=false,cloudClient='',cloudVerified='',cloudConflict=false;
+try{cloudClient=localStorage.getItem('reismanager-cloud-client-v1')||''}catch{}
+function cloudLabel(){if(!state.cloudLink)return 'Geen cloud';if(cloudConflict)return 'Cloudconflict';if(cloudVerified&&cloudVerified===ReisCloud.fingerprint(state))return 'Cloud bevestigd';return 'Cloud nog controleren'}
+function syncModal(){
+ const acc=ReisCloud.account(),link=state.cloudLink;
+ const selected=link?.sheet||cloudSelected;
+ openModal('Opslag en synchronisatie','<p class="small">Ontwikkelversie '+esc(DEV_VERSION)+'</p><p>'+esc(storageMessage)+'</p><p>Netwerk: '+(state.offline?'offline':'beschikbaar')+'</p><p>Offline-appcache: '+(offlineReady?'serviceworker actief':'nog niet bevestigd')+'</p><div class="warning-box">Experimentele Google-koppeling. Gebruik alleen fictieve gegevens. Maak vóór de proef een lokale JSON-back-up.</div><h3>Google-testwerkruimte</h3>'+
+ (link?'<p>Laatst bevestigd: '+esc(new Date(link.checked).toLocaleString('nl-NL'))+'. '+esc(cloudLabel())+'.</p>':'<p>Nog geen gekoppelde testwerkruimte.</p>')+
+ (acc?'<p>Verbonden: '+esc(acc.email||'Google-account')+'</p>':modalField('cloud-client','OAuth-webclient-ID',cloudClient,'text','autocomplete="off"')+btn(cloudGISReady?'Verbinden met Google':'Google laden en verbinden','cloud-connect','button'))+
+ (acc?'<div class="vertical">'+btn('Verbinding sluiten','cloud-disconnect','subtle')+(link?btn('Synchroniseer alle reizen','cloud-sync','button'):btn('Nieuwe testwerkruimte maken en uploaden','cloud-create','button')+btn('Bestaande testwerkruimten zoeken','cloud-list','subtle'))+
+ (!link&&cloudList.length?cloudList.map(x=>'<div class="list-row"><strong class="grow">'+esc(x.name)+'</strong>'+btn('Kiezen','cloud-select','subtle','data-id="'+esc(x.id)+'"')+'</div>').join(''):'')+
+ (!link&&selected?'<p>Gekozen testwerkruimte.</p>'+btn('Cloudgegevens bekijken','cloud-sync','button'):'')+'</div>':'')+
+ (cloudPending?'<div class="warning-box"><strong>Cloudgegevens overnemen?</strong><p>'+esc(cloudPending.names)+' · '+cloudPending.trips+' reis/reizen. Dit vervangt alle lokale testgegevens. Maak eerst een back-up.</p>'+btn('Lokale testgegevens vervangen','cloud-confirm','danger')+btn('Niet overnemen','cloud-cancel','subtle')+'</div>':'')+
+ (cloudMessage?'<p role="status">'+esc(cloudMessage)+'</p>':'')+'<p class="small">Handmatig synchroniseren. Alle reizen, bibliotheek, notities en originele bijlagen. Gelijktijdige afwijkende wijzigingen stoppen met een conflictmelding. Geen automatische samenvoeging, geen permanente toegangstoken.</p>'+btn('Back-up downloaden','export-backup','subtle')+' '+btn('Gereed','close'));
+ if(!acc&&!cloudGISReady&&!state.offline)ReisCloud.loadGIS().then(()=>{cloudGISReady=true;const b=$('[data-action="cloud-connect"]');if(b)b.textContent='Verbinden met Google'}).catch(()=>{});
+}
+function assertCloudAccount(){const acc=ReisCloud.account();if(!acc)throw Error('Verbind eerst met Google.');if(state.cloudLink&&state.cloudLink.account!==acc.id)throw Error('Ander Google-account dan de gekoppelde testwerkruimte. Geen gegevens gewijzigd.');return acc}
+function cloudReady(){if(state.offline)throw Error('Geen internetverbinding.');if(!db||!ready||storageBlocked||localError||restoring||infoBusy)throw Error('Lokale opslag of bijlagen zijn nog niet gereed.');if(state.trips.some(t=>[t.sosLookups||{},t.adviceLookups||{}].some(d=>Object.values(d).some(x=>x.status==='loading'))))throw Error('Wacht tot de landeninformatie is opgehaald.')}
+async function cloudRun(action,id){
+ if(cloudBusy)return;
+ if(action==='cloud-cancel'){cloudPending=null;cloudMessage='Lokale gegevens behouden.';syncModal();return}
+ if(action==='cloud-disconnect'){ReisCloud.disconnect();cloudList=[];cloudPending=null;cloudSelected='';cloudMessage='Google-verbinding gesloten.';syncModal();return}
+ if(action==='cloud-select'){if(state.cloudLink||!cloudList.some(x=>x.id===id))return;cloudSelected=id;cloudPending=null;cloudMessage='Testwerkruimte gekozen. Bekijk de cloudgegevens.';syncModal();return}
+ if(action==='cloud-connect'){
+  cloudClient=($('#modal-cloud-client')?.value||cloudClient).trim();
+  if(!cloudGISReady){try{await ReisCloud.loadGIS();cloudGISReady=true;cloudMessage='Google geladen. Klik opnieuw op Verbinden met Google.'}catch(e){cloudMessage=e.message}syncModal();return}
+ }
+ let success=false;
+ try{
+  cloudReady();cloudBusy=true;document.querySelector('.shell').inert=true;$('#mobile-nav').inert=true;$('#overlay').inert=true;
+  const msg=$('#modal-body');msg.innerHTML='<p role="status">'+(action==='cloud-connect'?'Wachten op Google-aanmelding…':'Google-testwerkruimte controleren…')+'</p><p>Sluit de app niet.</p>';
+  if(action==='cloud-connect'){const acc=await ReisCloud.authorize(cloudClient);if(state.cloudLink&&state.cloudLink.account!==acc.id){ReisCloud.disconnect();throw Error('Verkeerd Google-account. Verbind met het oorspronkelijke account.')}try{localStorage.setItem('reismanager-cloud-client-v1',cloudClient)}catch{}cloudMessage='Google verbonden. Kies of synchroniseer de testwerkruimte.';return}
+  const acc=assertCloudAccount();
+  await saveQueue;if(storageBlocked||localError)throw Error('Lokale opslag niet bevestigd.');
+  if(action==='cloud-list'){cloudList=await ReisCloud.list();cloudMessage=cloudList.length?'Kies de werkruimte van je andere apparaat.':'Geen eigen testwerkruimte gevonden.';return}
+  if(action==='cloud-create'&&(state.cloudLink||cloudSelected))throw Error('Een testwerkruimte is al gekozen.');
+  const before=ReisCloud.fingerprint(state),savedRevision=revision,snap=clone(state);
+  if(action==='cloud-create'){cloudSelected=await ReisCloud.create()}
+  const sheet=state.cloudLink?.sheet||cloudSelected;
+  if(!sheet)throw Error('Kies eerst een testwerkruimte.');
+  if(action==='cloud-confirm'&&(!cloudPending||cloudPending.sheet!==sheet||cloudPending.account!==acc.id||cloudPending.local!==before))throw Error('Lokale gegevens of account gewijzigd. Bekijk de cloudgegevens opnieuw.');
+  const result=await ReisCloud.sync(ReisCloud.api,sheet,state.cloudLink,snap,action==='cloud-create');
+  if(before!==ReisCloud.fingerprint(state)||revision!==savedRevision||localError||storageBlocked)throw Error('Lokale gegevens intussen gewijzigd. Synchronisatie lokaal niet bevestigd.');
+  if(result.mode==='first-pull'&&action!=='cloud-confirm'){
+    cloudPending={sheet,account:acc.id,local:before,rev:result.row[1],trips:result.state.trips.length,names:result.state.trips.map(t=>t.name).join(', ')};
+    cloudMessage='Cloudgegevens gecontroleerd. Bevestig alleen als je de lokale testgegevens wilt vervangen.';return
+  }
+  if(action==='cloud-confirm'&&result.row[1]!==cloudPending.rev)throw Error('Cloudgegevens intussen gewijzigd. Bekijk opnieuw.');
+  const candidate=['pull','first-pull'].includes(result.mode)?prepareState(result.state):clone(state);
+  if(await ReisCloud.hash(candidate)!==result.row[3])throw Error('Gegevensversie niet compatibel; niets lokaal vervangen.');
+  candidate.active=candidate.trips.some(t=>t.id===state.active)?state.active:candidate.trips[0].id;candidate.page=page;candidate.offline=state.offline;
+  candidate.cloudLink={account:acc.id,sheet,base:result.row[1],hash:result.row[3],checked:new Date().toISOString()};
+  restoring=true;revision=await ReisStorage.write(db,candidate,savedRevision);state=candidate;ready=true;cloudVerified=ReisCloud.fingerprint(state);cloudConflict=false;cloudPending=null;cloudSelected='';cloudList=[];
+  storageMessage='Lokaal en cloud bevestigd om '+new Date().toLocaleString('nl-NL');cloudMessage='Synchronisatie geslaagd. Cloudrevisie, gegevens en bijlagen gecontroleerd.';success=true;
+ }catch(e){cloudVerified='';cloudPending=null;cloudConflict=/conflict/i.test(e.message);cloudMessage='Niet bevestigd: '+e.message;if(action==='cloud-create')cloudSelected='';}
+ finally{restoring=false;cloudBusy=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;if(success)render();updateStatus();syncModal()}
+}
 async function exportBackup(){
- try{const b=await ReisArchive.backup(clone(state));ReisArchive.download(new Blob([JSON.stringify(b,null,2)],{type:'application/json'}),'Reismanager-dev-backup.json');toast('Back-up aangeboden aan browser')}catch(e){toast('Back-up mislukt: '+e.message)}
+ try{const snap=clone(state);delete snap.cloudLink;const b=await ReisArchive.backup(snap);ReisArchive.download(new Blob([JSON.stringify(b,null,2)],{type:'application/json'}),'Reismanager-dev-backup.json');toast('Back-up aangeboden aan browser')}catch(e){toast('Back-up mislukt: '+e.message)}
 }
 async function exportTrip(){
  try{const t=clone(trip()),b=await ReisArchive.tripZip(t,itineraryEvents(t));ReisArchive.download(b,ReisArchive.safeName(t.name)+'-reisarchief.zip');toast('Reisarchief aangeboden aan browser')}catch(e){toast('Archief mislukt: '+e.message)}
 }
 let restoreCandidate=null;
 async function previewRestore(file){
- try{if(!file||file.size>30000000)throw Error('Kies een back-up kleiner dan 30 MB');const candidate=await ReisArchive.validateBackup(await file.text());prepareState(candidate);for(const t of candidate.trips){proposal(t);itineraryEvents(t)}restoreCandidate=candidate;openModal('Back-up controleren','<p>'+candidate.trips.length+' reis/reizen en '+candidate.central.length+' bibliotheekitem(s) gevonden.</p><p>'+esc(candidate.trips.map(t=>t.name).join(', '))+'</p><p>Dit vervangt alle huidige lokale ontwikkelgegevens. Google en het interfaceprototype blijven onaangetast. Download eerst een back-up van de huidige gegevens.</p><div class="dialog-actions">'+btn('Annuleren','close','subtle')+btn('Lokale gegevens vervangen','confirm-restore','danger')+'</div>')}catch(e){restoreCandidate=null;toast('Herstel niet uitgevoerd: '+e.message)}
+ try{if(!file||file.size>30000000)throw Error('Kies een back-up kleiner dan 30 MB');const candidate=await ReisArchive.validateBackup(await file.text());delete candidate.cloudLink;prepareState(candidate);for(const t of candidate.trips){proposal(t);itineraryEvents(t)}restoreCandidate=candidate;openModal('Back-up controleren','<p>'+candidate.trips.length+' reis/reizen en '+candidate.central.length+' bibliotheekitem(s) gevonden.</p><p>'+esc(candidate.trips.map(t=>t.name).join(', '))+'</p><p>Dit vervangt alle huidige lokale ontwikkelgegevens. Google en het interfaceprototype blijven onaangetast. Download eerst een back-up van de huidige gegevens.</p><div class="dialog-actions">'+btn('Annuleren','close','subtle')+btn('Lokale gegevens vervangen','confirm-restore','danger')+'</div>')}catch(e){restoreCandidate=null;toast('Herstel niet uitgevoerd: '+e.message)}
 }
 async function commitRestore(){
  if(!restoreCandidate||!db||storageBlocked||restoring){toast('Herstel niet mogelijk; controleer lokale opslagstatus');return}
  restoring=true;document.querySelector('.shell').inert=true;$('#mobile-nav').inert=true;$('#overlay').inert=true;const c=restoreCandidate;restoreCandidate=null;
- try{await saveQueue;if(storageBlocked)throw Error('Opslag niet beschikbaar');revision=await ReisStorage.write(db,c,revision);state=c;ready=true;localError=false;storageMessage='Back-up lokaal hersteld';page='overview';state.page=page;closeModal();render();toast('Back-up hersteld')}catch(e){storageMessage='Herstel niet uitgevoerd: '+e.message;toast(storageMessage)}finally{restoring=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;updateStatus()}
+ try{await saveQueue;if(storageBlocked)throw Error('Opslag niet beschikbaar');revision=await ReisStorage.write(db,c,revision);state=c;ReisCloud.disconnect();cloudSelected='';cloudPending=null;cloudVerified='';cloudList=[];ready=true;localError=false;storageMessage='Back-up lokaal hersteld';page='overview';state.page=page;closeModal();render();toast('Back-up hersteld')}catch(e){storageMessage='Herstel niet uitgevoerd: '+e.message;toast(storageMessage)}finally{restoring=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;updateStatus()}
 }
 function newModal(){openModal('Nieuwe fictieve reis',modalForm(modalField('name','Naam van de reis','','text','required maxlength="100"')+modalField('dest','Bestemming','','text','maxlength="100"')+modalField('start','Vertrekdatum','','date')+modalField('end','Terugdatum','','date'),'Reis aanmaken'),fd=>{const v=Object.fromEntries(fd);if(v.start&&v.end&&v.end<v.start){toast('Terugdatum mag niet vóór vertrek liggen');return}const t=upgrade(createTrip(v.name,v.dest));t.start=v.start;t.end=v.end;state.trips.push(t);state.active=t.id;change();closeModal();showPage('context');toast('Fictieve reis aangemaakt; ga naar Planning')})}
 function bagModal(){const t=trip();openModal('Bagage en pouches beheren','<h3>Bagage</h3>'+t.bags.map(n=>'<div class="list-row"><strong class="grow">'+esc(n)+'</strong>'+btn('Hernoem','edit-container','subtle','data-kind="bag" data-name="'+esc(n)+'"')+btn('Verwijder','delete-container','danger','data-kind="bag" data-name="'+esc(n)+'"')+'</div>').join('')+btn('+ Bagage','add-container','subtle','data-kind="bag"')+'<h3 class="section-gap">Pouches</h3>'+t.pouchNames.map(n=>'<div class="list-row"><div class="grow"><strong>'+esc(n)+'</strong><small style="display:block">'+esc(t.pouchBags[n]||'Geen vaste bagage')+'</small></div>'+btn('Bewerk','edit-container','subtle','data-kind="pouch" data-name="'+esc(n)+'"')+btn('Verwijder','delete-container','danger','data-kind="pouch" data-name="'+esc(n)+'"')+'</div>').join('')+btn('+ Pouch','add-container','subtle','data-kind="pouch"')+'<p class="small section-gap">Verwijderen laat spullen, afvinkstatus en aantallen intact. Je kiest een andere bestemming of Niet toegewezen.</p><div class="dialog-actions">'+btn('Gereed','close')+'</div>')}
@@ -613,6 +669,7 @@ function openDocFile(d){if(!d?.data||d.type!=='PDF'){toast('PDF niet beschikbaar
 function downloadDoc(d){if(!d?.data)return;const m=d.data.match(/^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/);if(!m){toast('Bestand niet beschikbaar');return}const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:({PDF:'application/pdf',PNG:'image/png',JPEG:'image/jpeg',TXT:'text/plain'})[d.type]||'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download=d.fileName||d.title;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 function handleAction(b){
  const t=trip(),a=b.dataset.action,id=b.dataset.id,r=t.records.find(x=>x.id===id);
+ if(cloudBusy)return;if(a?.startsWith('cloud-')){cloudRun(a,id);return}
  if(pageNames[a]){if(a==='dossier')infoView='timeline';showPage(a);return}
  switch(a){
  case 'add-person':personModal();break;
@@ -648,7 +705,7 @@ function handleAction(b){
  case 'menu':$('#sidebar').classList.toggle('open');break;
  case 'close':closeModal();break;
  case 'new':newModal();break;
- case 'help':openModal('Wat kan ik testen?','<div class="vertical"><p>Maak een fictieve reis aan of open de voorbeeldreis. Kies gezelschap, vervoer en accommodaties. Kies taken bij Voorbereiden en spullen bij Paklijst.</p><p>Vink taken of items af, verander aantallen, wissel tussen categorie, persoon en pouch en voeg handmatige items toe. Bekijk plannen en voeg fictieve notities toe.</p><p>Bewaar kleine fictieve bestanden. Sluit en heropen de app, test zonder internet, download een ZIP en JSON-back-up en test herstel. Geen Google-koppeling.</p></div><div class="dialog-actions">'+btn('Gereed','close')+'</div>');break;
+ case 'help':openModal('Wat kan ik testen?','<div class="vertical"><p>Maak een fictieve reis aan of open de voorbeeldreis. Kies gezelschap, vervoer en accommodaties. Kies taken bij Voorbereiden en spullen bij Paklijst.</p><p>Vink taken of items af, verander aantallen, wissel tussen categorie, persoon en pouch en voeg handmatige items toe. Bekijk plannen en voeg fictieve notities toe.</p><p>Bewaar kleine fictieve bestanden. Sluit en heropen de app, test zonder internet, download een ZIP en JSON-back-up en test herstel. Test de Google-koppeling via de opslagstatus, alleen met fictieve gegevens.</p></div><div class="dialog-actions">'+btn('Gereed','close')+'</div>');break;
  case 'accept-kind':{const k=b.dataset.kind;if(!['item','task'].includes(k))break;for(const x of pendingSuggestions(t,k))selectRecord(t,x.key,true);change();render();toast('Suggesties toegevoegd; bestaande keuzes behouden');break}
  case 'info-timeline':infoView='timeline';showPage('dossier');break;
  case 'info-files':infoView='files';showPage('dossier');break;
@@ -719,7 +776,7 @@ function handleAction(b){
  case 'restore-backup':$('#restore-file').click();break;
  case 'confirm-restore':commitRestore();break;
  case 'reset':openModal('Demo herstellen?','<p>Alle wijzigingen in deze ontwikkelversie op dit apparaat worden vervangen door de oorspronkelijke fictieve voorbeeldreis. Dit raakt de echte GitHub- of Google-omgeving niet.</p><div class="dialog-actions">'+btn('Annuleren','close','subtle')+btn('Demo herstellen','confirm-reset','danger')+'</div>');break;
- case 'confirm-reset':if(storageBlocked){toast('Opslag geblokkeerd; herstel niet uitgevoerd');break}state=prepareState(makeState());page='overview';filter='active';group='cat';search='';save().then(ok=>toast(ok?'Ontwikkelgegevens hersteld':'Reset niet lokaal bevestigd; exporteer eerst'));closeModal();showPage('overview');break;
+ case 'confirm-reset':if(storageBlocked){toast('Opslag geblokkeerd; herstel niet uitgevoerd');break}ReisCloud.disconnect();cloudSelected='';cloudPending=null;cloudVerified='';cloudList=[];state=prepareState(makeState());page='overview';filter='active';group='cat';search='';save().then(ok=>toast(ok?'Ontwikkelgegevens hersteld':'Reset niet lokaal bevestigd; exporteer eerst'));closeModal();showPage('overview');break;
  }
 }
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.nav){e.preventDefault();if(b.dataset.nav==='dossier')infoView='timeline';showPage(b.dataset.nav);return}if(b.dataset.action){e.preventDefault();handleAction(b)}});
@@ -736,6 +793,6 @@ document.addEventListener('drop',e=>{if(e.target.closest('#info-drop')){e.preven
 boot();
 
 window.addEventListener('online',()=>{state.offline=false;updateStatus()});window.addEventListener('offline',()=>{state.offline=true;updateStatus()});
-window.addEventListener('beforeunload',e=>{if(pendingWrites||localError){e.preventDefault();e.returnValue=''}});
+window.addEventListener('beforeunload',e=>{if(pendingWrites||localError||cloudBusy){e.preventDefault();e.returnValue=''}});
 
 if(typeof window.matchMedia==='function'){const mobileQuery=window.matchMedia('(max-width: 780px)');mobileQuery.addEventListener?.('change',()=>{if(ready){if($('#overlay').hidden)render();else responsivePending=true}})}

@@ -1,7 +1,7 @@
 "use strict";
-const CACHE='reismanager-ontwikkeling-shell-0.1.0';
+const CACHE='reismanager-ontwikkeling-shell-0.1.1';
 const ROOT=new URL('./',self.location.href);
-const urls=['./','./index.html','./style.css?v=dev01','./storage.js?v=dev01','./archive.js?v=dev01','./app.js?v=dev01','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
+const urls=['./','./index.html','./style.css?v=dev011','./storage.js?v=dev011','./archive.js?v=dev011','./app.js?v=dev011','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(urls))));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('reismanager-ontwikkeling-shell-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{

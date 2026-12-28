@@ -8,7 +8,7 @@ const ReisStorage = (() => {
     const m=/^data:([^;,]*);base64,([A-Za-z0-9+/]*={0,2})$/.exec(data||'');
     if(!m||!mimetypes[type]||![mimetypes[type],'','application/octet-stream'].includes(m[1]))throw Error('Ongeldig bijlageformaat');
     const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0));
-    if(!bytes.length||bytes.length>500000)throw Error('Bijlage buiten testlimiet');
+    if(!bytes.length||bytes.length>500000)throw Error('Bijlage buiten de groottegrens');
     return bytes;
   }
   function toData(bytes,type){

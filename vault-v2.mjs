@@ -36,7 +36,7 @@ export function validateBundle(bundle,kind,revision) {
 function header(d) {return JSON.stringify([FORMAT,VERSION,d.id,d.kdf,d.iterations,d.salt])}
 async function derive(phrase,salt) {
   // For the proof only. Final passphrase/recovery policy not selected.
-  if(typeof phrase!=='string'||phrase.length<20||phrase.length>256)throw Error('Gebruik een lange kluiswachtzin (proef: 20–256 tekens)');
+  if(typeof phrase!=='string'||phrase.length<20||phrase.length>256)throw Error('Gebruik een lange kluiswachtzin (20–256 tekens)');
   const p=bytes(phrase);
   try {
     const key=await crypto.subtle.importKey('raw',p,'PBKDF2',false,['deriveKey']);
@@ -59,14 +59,14 @@ async function session(d,raw) {
     get locked(){return !key},
     lock(){epoch++;key=null;tagKey=null},
     async tag(data){
-      get();const e=epoch;if(!(data instanceof Uint8Array)||data.length>LIMIT)throw Error('Gegevens buiten proeflimiet');
+      get();const e=epoch;if(!(data instanceof Uint8Array)||data.length>LIMIT)throw Error('Gegevens buiten de groottegrens');
       const sig=await crypto.subtle.sign('HMAC',tagKey,data);
       if(e!==epoch)throw Error('Kluis vergrendeld');
       return Array.from(new Uint8Array(sig),n=>n.toString(16).padStart(2,'0')).join('');
     },
     async seal(kind,revision,data){
       const k=get(),e=epoch;
-      if(!(data instanceof Uint8Array)||data.length>LIMIT)throw Error('Bestand buiten proeflimiet');
+      if(!(data instanceof Uint8Array)||data.length>LIMIT)throw Error('Bestand buiten de groottegrens');
       const iv=random(12);
       const cipher=await crypto.subtle.encrypt(aes(iv,binding(d,kind,revision)),k,data);
       if(e!==epoch)throw Error('Kluis vergrendeld');

@@ -14,7 +14,7 @@ const ReisArchive=(()=>{
  }
  async function validateBackup(raw){
    const b=JSON.parse(raw);
-   if(b.format!=='reismanager-dev-workspace'||b.schema!==1||typeof b.checksum!=='string')throw Error('Dit is geen ondersteunde Reismanager-ontwikkelback-up');
+   if(b.format!=='reismanager-dev-workspace'||b.schema!==1||typeof b.checksum!=='string')throw Error('Dit is geen ondersteunde Reismanager-back-up');
    if(await ReisStorage.sha(text(JSON.stringify(b.payload)))!==b.checksum)throw Error('Back-upcontrole mislukt');
    await ReisStorage.split(b.payload);return b.payload;
  }
@@ -22,7 +22,7 @@ const ReisArchive=(()=>{
    const t=JSON.parse(JSON.stringify(trip)),root=safeName(t.name)+'/',entries=[];
    delete t.excludedOld;
    const put=(name,data)=>entries.push([root+name,typeof data==='string'?text(data):data]);
-   put('00-Overzicht/Reis.txt',t.name+'\nBestemming: '+(t.dest||'')+'\nVertrek: '+(t.start||'')+'\nTerug: '+(t.end||'')+'\n\nFictieve ontwikkelgegevens. Dit archief is niet versleuteld.\n');
+   put('00-Overzicht/Reis.txt',t.name+'\nBestemming: '+(t.dest||'')+'\nVertrek: '+(t.start||'')+'\nTerug: '+(t.end||'')+'\n\nDit archief is niet versleuteld. Bewaar het zorgvuldig.\n');
    put('01-Planning/Dagprogramma.csv',csv(events,['date','time','endTime','planOrder','timeStatus','warning','title','detail','stage','address','fromAddress','toAddress','bookedVia','bookingPhone','ref','distance','durationMinutes']));
    put('01-Planning/Reisgenoten.csv',csv([{id:'Ikzelf',name:t.selfName||'Ikzelf'},...(t.partner?[{id:'Partner',name:t.partnerName||'Partner'}]:[]),...(t.extraPeople||[])],['id','name']));
    put('01-Planning/Tussenroutes.csv',csv(t.routeSegments||[],['id','date','fromEvent','toEvent','from','to','mode','minutes','km','source','measured','buffer','sameZone','needsReview','note']));

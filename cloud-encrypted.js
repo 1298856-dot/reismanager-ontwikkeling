@@ -13,7 +13,7 @@ function createEncryptedCloud(vault){
  const hash=s=>vault.tag(enc.encode(fingerprint(s)));
  const rev=(parent,h)=>ReisStorage.sha(enc.encode(parent+'\n'+h));
  function snapshot(s){const c=copy(content(s));return {...c,active:c.trips[0].id,page:'overview',offline:false,lastSync:'',updated:false}}
- function limits(files){if(files.length>MAX||files.reduce((n,f)=>n+f.bytes.length,0)>TOTAL)throw Error('Cloudtestlimiet: 50 bijlagen, 10 MB totaal.')}
+ function limits(files){if(files.length>MAX||files.reduce((n,f)=>n+f.bytes.length,0)>TOTAL)throw Error('Cloudlimiet: 50 bijlagen, 10 MB totaal.')}
  async function log(rows){
    if(!Array.isArray(rows)||canonical(rows[0])!==canonical(HEADER)||rows.length>501)throw Error('Onbekend of te groot revisieregister.');
    const map=new Map();
@@ -71,16 +71,16 @@ function createEncryptedCloud(vault){
  const metaFields='id,name,mimeType,ownedByMe,shared,trashed,appProperties,size';
  const props=(kind,sheet)=>({reismanager:FORMAT,kind,...(sheet?{workspace:sheet}:{})});
  async function metadata(file){if(!id(file))throw Error('Ongeldig bestand-ID.');return req(DRIVE+'/files/'+file+'?fields='+encodeURIComponent(metaFields))}
- function checkMeta(m,kind,sheet){if(!m.ownedByMe||m.shared!==false||m.trashed!==false||m.appProperties?.reismanager!==FORMAT||m.appProperties?.kind!==kind||(sheet&&m.appProperties?.workspace!==sheet))throw Error('Bestand is niet een eigen, ongedeelde Reismanager-testbron.')}
- async function checkSheet(sheet){const m=await metadata(sheet);checkMeta(m,'register');if(m.mimeType!=='application/vnd.google-apps.spreadsheet')throw Error('Ongeldig testregister.');return m}
+ function checkMeta(m,kind,sheet){if(!m.ownedByMe||m.shared!==false||m.trashed!==false||m.appProperties?.reismanager!==FORMAT||m.appProperties?.kind!==kind||(sheet&&m.appProperties?.workspace!==sheet))throw Error('Bestand is niet een eigen, ongedeelde Reismanager-bron.')}
+ async function checkSheet(sheet){const m=await metadata(sheet);checkMeta(m,'register');if(m.mimeType!=='application/vnd.google-apps.spreadsheet')throw Error('Ongeldig register.');return m}
  async function list(){
    const q="trashed = false and 'me' in owners and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='reismanager' and value='"+FORMAT+"' } and appProperties has { key='kind' and value='register' }";
-   const r=await req(DRIVE+'/files?'+new URLSearchParams({q,fields:'nextPageToken,files('+metaFields+')',pageSize:'100',spaces:'drive'}));if(r.nextPageToken)throw Error('Te veel testregisters.');
+   const r=await req(DRIVE+'/files?'+new URLSearchParams({q,fields:'nextPageToken,files('+metaFields+')',pageSize:'100',spaces:'drive'}));if(r.nextPageToken)throw Error('Te veel registers.');
    return (r.files||[]).filter(m=>{try{checkMeta(m,'register');return id(m.id)}catch{return false}});
  }
  async function create(){
-   const r=await req(SHEETS,json('POST',{properties:{title:'Reismanager TEST '+new Date().toISOString().slice(0,16).replace('T',' ')},sheets:[{properties:{title:TAB},data:[{startRow:0,startColumn:0,rowData:[{values:HEADER.map(stringValue=>({userEnteredValue:{stringValue}}))}]}]}]}));
-   if(!id(r.spreadsheetId))throw Error('Testregister niet bevestigd.');
+   const r=await req(SHEETS,json('POST',{properties:{title:'Reismanager '+new Date().toISOString().slice(0,16).replace('T',' ')},sheets:[{properties:{title:TAB},data:[{startRow:0,startColumn:0,rowData:[{values:HEADER.map(stringValue=>({userEnteredValue:{stringValue}}))}]}]}]}));
+   if(!id(r.spreadsheetId))throw Error('Register niet bevestigd.');
    const m=await req(DRIVE+'/files/'+r.spreadsheetId+'?fields='+encodeURIComponent(metaFields),json('PATCH',{appProperties:props('register')}));
    checkMeta(m,'register');return r.spreadsheetId;
  }
@@ -89,11 +89,11 @@ function createEncryptedCloud(vault){
  async function append(sheet,row){await checkSheet(sheet);await req(SHEETS+'/'+sheet+'/values/'+encodeURIComponent(TAB+'!A:G')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',json('POST',{values:[row]}))}
  async function put(sheet,kind,bytes){
    const b='reismanager_'+crypto.randomUUID().replaceAll('-',''),type='application/octet-stream';
-   const metadata={name:'Reismanager TEST '+kind+' '+crypto.randomUUID(),mimeType:type,appProperties:props(kind,sheet)};
+   const metadata={name:'Reismanager '+kind+' '+crypto.randomUUID(),mimeType:type,appProperties:props(kind,sheet)};
    const body=new Blob(['--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+b+'\r\nContent-Type: '+type+'\r\n\r\n',bytes,'\r\n--'+b+'--\r\n'],{type:'multipart/related; boundary='+b});
    const m=await req(UPLOAD+'?uploadType=multipart&fields='+encodeURIComponent(metaFields),{method:'POST',headers:{'Content-Type':body.type},body});checkMeta(m,kind,sheet);if(!id(m.id))throw Error('Cloudbestand niet bevestigd.');return m.id;
  }
- async function get(sheet,kind,file,max){const m=await metadata(file);checkMeta(m,kind,sheet);if(!Number.isSafeInteger(Number(m.size))||Number(m.size)<1||Number(m.size)>max)throw Error('Cloudbestand buiten testlimiet.');const bytes=await req(DRIVE+'/files/'+file+'?alt=media',{},true,max);if(bytes.length!==Number(m.size))throw Error('Cloudbestand onvolledig.');return bytes}
+ async function get(sheet,kind,file,max){const m=await metadata(file);checkMeta(m,kind,sheet);if(!Number.isSafeInteger(Number(m.size))||Number(m.size)<1||Number(m.size)>max)throw Error('Cloudbestand buiten groottegrens.');const bytes=await req(DRIVE+'/files/'+file+'?alt=media',{},true,max);if(bytes.length!==Number(m.size))throw Error('Cloudbestand onvolledig.');return bytes}
  const api={rows,append,put,get};
  async function decodePayload(bytes,sheet,row){
    if(bytes.length>MANIFEST||await ReisStorage.sha(bytes)!==row[5])throw Error('Cloudkluisbestand beschadigd.');
@@ -110,14 +110,14 @@ function createEncryptedCloud(vault){
  }
  async function download(p,sheet,row){return decodePayload(await p.get(sheet,'manifest',row[4],MANIFEST),sheet,row)}
  async function upload(p,sheet,reg,s){
-   if(s.trips.some(t=>t.excludedOld?.length))throw Error('Oude uitgesloten demo-items mogen niet naar de cloud.');
+   if(s.trips.some(t=>t.excludedOld?.length))throw Error('Oude uitgesloten gegevens mogen niet naar de cloud.');
    if(reg.map.size>=500)throw Error('Revisielimiet bereikt.');
    const workspace=snapshot(s),{files}=await ReisStorage.split(workspace);limits(files);
    const h=await hash(workspace),parent=reg.head?.[1]||'ROOT',revision=await rev(parent,h);
    const payload=enc.encode(JSON.stringify({format:FORMAT,sheet,revision,parent,hash:h,workspace}));
    let record;try{record=await vault.seal('cloud',revision,payload)}finally{payload.fill(0)}
    const bytes=enc.encode(JSON.stringify({descriptor:vault.descriptor,record}));
-   if(bytes.length>MANIFEST)throw Error('Versleutelde cloudkluis buiten proeflimiet.');
+   if(bytes.length>MANIFEST)throw Error('Versleutelde cloudkluis buiten groottegrens.');
    const manifest=await p.put(sheet,'manifest',bytes),row=[FORMAT,revision,parent,h,manifest,await ReisStorage.sha(bytes),new Date().toISOString()];
    await download(p,sheet,row); // Verify ciphertext and original bytes before publication.
    const check=await log(await p.rows(sheet));if(check.head?.[1]!==reg.head?.[1])throw Error('Cloud intussen gewijzigd. Niets aan revisieregister toegevoegd. Probeer opnieuw.');
@@ -226,7 +226,7 @@ function createEncryptedCloud(vault){
  async function sync(p,sheet,link,s,allowInitial=false,skipConfirmedEqual=false){
    const reg=await log(await p.rows(sheet)),h=await hash(s),mode=plan(reg,link,h);
    
-   if(mode==='initial'&&!allowInitial)throw Error('Leeg testregister; maak vanaf het bronapparaat een nieuwe testwerkruimte.');
+   if(mode==='initial'&&!allowInitial)throw Error('Leeg register; maak vanaf het bronapparaat een nieuwe werkruimte.');
    if(mode==='initial'||mode==='push'){if(mode==='push')await download(p,sheet,reg.head);const row=await upload(p,sheet,reg,s);return {mode,row,state:snapshot(s)}}
    const restored=await download(p,sheet,reg.head),latest=await log(await p.rows(sheet));if(latest.head?.[1]!==reg.head[1])throw Error('Cloud intussen gewijzigd. Probeer opnieuw.');
    return {mode,row:reg.head,state:restored};

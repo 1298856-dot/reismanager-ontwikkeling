@@ -27,7 +27,7 @@ const ReisArchive=(()=>{
    put('01-Planning/Reisgenoten.csv',csv([{id:'Ikzelf',name:t.selfName||'Ikzelf'},...(t.partner?[{id:'Partner',name:t.partnerName||'Partner'}]:[]),...(t.extraPeople||[])],['id','name']));
    put('01-Planning/Tussenroutes.csv',csv(t.routeSegments||[],['id','date','fromEvent','toEvent','from','to','mode','minutes','km','source','measured','buffer','sameZone','needsReview','note']));
    put('02-Voorbereidingen/Taken.csv',csv(t.records.filter(r=>r.kind==='task'),['label','phase','due','dueTime','owner','done','parentKey','retired']));
-   put('03-Paklijst/Spullen.csv',csv(t.records.filter(r=>r.kind==='item'),['label','qty','unit','cat','owner','bag','pouch','done','retired']));
+   put('03-Paklijst/Items.csv',csv(t.records.filter(r=>r.kind==='item'),['label','qty','unit','cat','owner','bag','pouch','done','retired']));
    put('03-Paklijst/Onderweg-kopen.csv',csv(t.shopping,['title','place','done']));
    put('03-Paklijst/Bagage-en-pouches.txt',JSON.stringify({bags:t.bags,pouches:t.pouchNames,pouchBags:t.pouchBags},null,2));
    put('04-Vervoer/Trajecten.csv',csv(t.legs,['name','type','start','time','end','arrival','from','to','bookedVia','bookingPhone']));

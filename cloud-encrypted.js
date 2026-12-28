@@ -141,7 +141,7 @@ function createEncryptedCloud(vault){
    if(x&&typeof x==='object')return String(x.title||x.name||x.label||'Gegevens')+(x.body?' — '+x.body:'')+(x.fileName?' · '+x.fileName:'');
    return String(x);
  }
- const fieldNames={name:'naam',start:'vertrekdatum',end:'terugdatum',legs:'vervoer',stays:'verblijven',activities:'activiteiten',records:'taken en spullen',notes:'notities',docs:'documenten',central:'bibliotheek',shopping:'aankopen',extraPeople:'reisgezelschap',healthRecords:'gezondheidsgegevens',insuranceRecords:'verzekeringen',sosContacts:'noodcontacten',routeSegments:'routes',bags:'bagage',pouchNames:'pouches',data:'bestandsinhoud',body:'tekst',title:'titel',link:'koppeling',additionalLinks:'extra koppelingen'};
+ const fieldNames={name:'naam',start:'vertrekdatum',end:'terugdatum',legs:'vervoer',stays:'verblijven',activities:'activiteiten',records:'taken en Items',notes:'notities',docs:'documenten',central:'bibliotheek',shopping:'aankopen',extraPeople:'reisgezelschap',healthRecords:'gezondheidsgegevens',insuranceRecords:'verzekeringen',sosContacts:'noodcontacten',routeSegments:'routes',bags:'bagage',pouchNames:'pouches',data:'bestandsinhoud',body:'tekst',title:'titel',link:'koppeling',additionalLinks:'extra koppelingen'};
  function describe(b,v){
    if(b===undefined||v===undefined)return summary(v);
    if(!b||!v||typeof b!=='object'||typeof v!=='object'||Array.isArray(b)||Array.isArray(v))return summary(v);
@@ -184,7 +184,7 @@ function createEncryptedCloud(vault){
      const name='Reis · '+String((l||r||b).name);
      if(!b||!l||!r||eq(l,r)||eq(l,b)||eq(r,b))return record(path,name,b,l,r);
      const rb=tripRest(b),rl=tripRest(l),rr=tripRest(r);
-     const rest=record([...path,'reisgegevens'],name+' · samenhangende reisgegevens (planning, taken, spullen, instellingen)',rb,rl,rr);
+     const rest=record([...path,'reisgegevens'],name+' · samenhangende reisgegevens (planning, taken, Items, instellingen)',rb,rl,rr);
      const notes=attachments([...path,'notes'],name+' · notitie',b.notes,l.notes,r.notes);
      const docs=attachments([...path,'docs'],name+' · document',b.docs,l.docs,r.docs);
      const t={...rest,notes,docs};

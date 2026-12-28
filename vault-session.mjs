@@ -1,5 +1,5 @@
 // Integration checkpoint; separate database, no legacy write path.
-import {createVault,unlockVault,encodeSnapshot,decodeSnapshot,validateBundle} from './vault-v2.mjs';
+import {createVault,unlockVault,resumeVault,encodeSnapshot,decodeSnapshot,validateBundle} from './vault-v2.mjs';
 import {createSealedWorkspace,openSealedRepo} from './sealed-workspace.mjs';
 
 export const MAX_BACKUP_BYTES=46*1024*1024;
@@ -43,6 +43,13 @@ export function createVaultSession(repo,validate){
      const current=await repo.read();if(!current)throw Error('Geen kluis gevonden.');
      validateBundle(current,'workspace',current.record.revision);
      activate(await unlockVault(current.descriptor,phrase));
+     try{return await workspace.load()}catch(e){close();throw e}
+   },
+   refreshCapability(){return requireOpen().refreshCapability()},
+   async resume(capability){
+     const current=await repo.read();if(!current)throw Error('Geen kluis gevonden.');
+     validateBundle(current,'workspace',current.record.revision);
+     activate(await resumeVault(current.descriptor,capability));
      try{return await workspace.load()}catch(e){close();throw e}
    },
    async load(){requireOpen();return workspace.load()},

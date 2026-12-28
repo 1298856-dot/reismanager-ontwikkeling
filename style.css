@@ -1,4 +1,4 @@
-/* Reismanager 0.2.9 — one semantic colour system for light and dark. */
+/* Reismanager 0.2.11 — one semantic colour system for light and dark. */
 :root{
  color-scheme:light;
  --ink:#172634;--muted:#46596b;--accent:#075e69;--accent-dark:#104b55;
@@ -1043,3 +1043,67 @@ input[type=file]::file-selector-button{background:var(--surface-strong);color:va
  .list-tools:has(.filter-fold[open])>.compact-options[open]{grid-column:1/-1;grid-row:3}
  .list-tools:has(.filter-fold[open]):not(:has(.compact-options))>.search-control{grid-column:1/-1}
 }
+
+/* v0.2.11 — compact controls, accessible typography and safe wrapping. */
+.shell,.main,.content,.card,.form-grid,.field,.module-grid,.module-card,.country-panel,.grow,.list-row,.dialog,.review-card,.profile-body,.occasion-group{min-width:0;max-width:100%}
+.grid,.grid-2,.module-grid,.profile-base-grid,.pack-groups,.form-grid{min-width:0}
+input,textarea,select{min-width:0;max-width:100%;font-size:1rem}
+.field select,#modal-body .field select,.task-filterbar select,.module-card select{width:auto;max-width:100%;min-width:0;justify-self:start;align-self:start;padding-right:2.1rem;min-height:44px}
+.field select:focus,#modal-body .field select:focus{outline-offset:2px}
+.field label,.country-panel>label,small,.small,.fold-copy small,.pack-meta,.compact-row small,.field-caption,.row-title{font-size:.94rem;line-height:1.4}
+.summary,.option,.list-row,.header-actions,.toolbar,.profile-actions,.group-add-toolbar{max-width:100%;flex-wrap:wrap}
+.country-add{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.country-add select{flex:0 1 auto;width:auto;min-width:0;max-width:100%}
+.country-add button{flex:0 0 auto;max-width:100%}
+.occasion-options{display:grid;gap:2px}
+.occasion-option{display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid var(--line);padding:4px 0}
+.occasion-option .option{flex:1;min-width:0;align-items:center;min-height:44px}
+.occasion-option .option span{overflow-wrap:anywhere;min-width:0}
+.occasion-option small{display:block;color:var(--muted)}
+.occasion-option .link-button{white-space:nowrap;min-height:44px}
+.occasion-group{margin-top:8px}
+.occasion-group .toolbar{margin-bottom:8px}
+.review-compact{padding:9px 10px;margin:0}
+.review-choice{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.review-choice>div:first-child{flex:1;min-width:120px}
+.review-choice h3{margin:0;overflow-wrap:anywhere}
+.review-choice .field{flex:0 1 auto;min-width:0}
+.review-choice .field label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.review-compact details{margin-top:3px}
+.review-compact details summary{cursor:pointer;color:var(--accent);font-size:.94rem;min-height:36px;padding:6px}
+#modal-body:has(.review-form){padding-bottom:0}
+#modal-form.review-form>.dialog-actions{position:sticky;bottom:0;background:var(--paper);border-top:1px solid var(--line);z-index:2;padding:10px 0 max(10px,env(safe-area-inset-bottom))}
+.group-add-toolbar{display:flex;gap:8px;padding:8px 10px;background:var(--surface);border-bottom:1px solid var(--line)}
+.pack-groups .compact-row{display:grid;grid-template-columns:26px minmax(0,1fr) minmax(0,auto) auto auto auto;gap:4px;align-items:center}
+.pack-groups .compact-row .grow{overflow-wrap:anywhere}
+.pack-delete{padding:4px 8px;min-width:42px;min-height:42px;font-size:1.2rem}
+.trip-switch-list{display:grid;gap:8px}
+.trip-switch-header{border:0;background:transparent;text-align:left;min-width:0;padding:0;cursor:pointer}
+.profile-standard-detail{margin:9px 0}
+.profile-standard-detail summary{color:var(--accent);cursor:pointer}
+@media(max-width:780px){
+ .topbar .mobile-brand{font-size:1.1rem;letter-spacing:0;white-space:normal;overflow-wrap:anywhere;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-overflow:ellipsis;max-height:2.5em}
+ .topbar .status-btn{min-width:0;max-width:100%;font-size:.82rem}
+ .form-grid,.grid,.grid-2,.module-grid,.pack-groups{grid-template-columns:minmax(0,1fr)}
+ .header-actions>button,.toolbar>button,.profile-actions>button,.group-add-toolbar>button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+ .pack-groups .compact-row{grid-template-columns:24px minmax(0,1fr) minmax(0,auto) 44px;gap:4px 5px}
+ .pack-groups .compact-row>.link-button[data-action="pack-move"]{grid-column:2/4;grid-row:2;justify-self:start;font-size:.92rem;min-height:44px}
+ .pack-groups .compact-row>.pack-delete{grid-column:4;grid-row:2;min-height:44px}
+ .pack-groups .compact-row>.link-button[data-action="edit-record"]{grid-column:4;grid-row:1}
+ .field select,#modal-body .field select,.task-filterbar select{width:auto;max-width:100%}
+ .country-add{flex-wrap:wrap}
+ .country-add select{flex-basis:auto;max-width:100%}
+ .country-add button{white-space:normal}
+ .list-row .grow{flex:1 1 130px}
+ .dialog-top h2{font-size:1.2rem}
+ .review-choice>div:first-child{flex:1 1 45%}
+ .review-choice .field select{font-size:.94rem}
+}
+@media print{.group-add-toolbar,.pack-delete,.trip-switch-header,.occasion-group button{display:none!important}}
+.review-choice .review-check{display:flex;align-items:center;gap:12px;min-height:44px;width:100%;margin:0}
+.review-check input{flex:0 0 auto;min-width:22px;min-height:22px}
+.review-check span{min-width:0;overflow-wrap:anywhere}
+.review-check small{display:block}
+.review-compact details .field label{position:static;width:auto;height:auto;overflow:visible;clip-path:none}
+.toast{max-width:calc(100vw - 24px);overflow-wrap:anywhere}
+.toast .subtle{margin-left:8px;min-height:44px;background:var(--paper);color:var(--ink)}

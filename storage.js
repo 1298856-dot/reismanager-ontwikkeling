@@ -30,6 +30,28 @@ const ReisStorage = (() => {
         if(e.kind==='item'&&((e.qty!==null&&(!Number.isInteger(e.qty)||e.qty<0||e.qty>999))||!['stuk','paar','set','lijst',''].includes(e.unit)||!['Kleding','Gezondheid','Documenten','Elektronica','Toiletartikelen','Onderweg','Schoenen','Honden','Verblijf','Overig'].includes(e.cat)))throw Error('Ongeldig profielvoorwerp');
       }
     };
+    const names=x=>typeof x==='string'&&x.trim().length>0&&x.length<=100;
+    const validId=x=>typeof x==='string'&&x.length>0&&x.length<=600;
+    const validOccItem=e=>{
+      if(!e||!validId(e.id)||!names(e.label)||!names(e.owner)||!['item','task'].includes(e.kind))throw Error('Ongeldig module- of gelegenheidsonderdeel');
+      if(e.kind==='item'&&((e.qty!==null&&(!Number.isInteger(e.qty)||e.qty<0||e.qty>999))||!['stuk','paar','set','lijst',''].includes(e.unit)||!['Kleding','Gezondheid','Documenten','Elektronica','Toiletartikelen','Onderweg','Schoenen','Honden','Verblijf','Overig'].includes(e.cat)))throw Error('Ongeldig gelegenheidsspul');
+      if(e.kind==='task'&&!['Ruim voor vertrek','Enkele weken voor vertrek','Kort voor vertrek','Vertrekdag','Onderweg','Thuiskomst'].includes(e.phase))throw Error('Ongeldige modulefase');
+    };
+    const validOccSub=e=>{
+      if(!e||!validId(e.id)||!names(e.name)||typeof e.active!=='boolean'||!Array.isArray(e.items)||e.items.length>500)throw Error('Ongeldige gelegenheid');
+      const items=new Set();for(const x of e.items){validOccItem(x);const key=x.id+'|'+x.owner;if(x.kind!=='item'||items.has(key))throw Error('Dubbel gelegenheidsspul');items.add(key)}
+    };
+    const validModule=m=>{
+      if(!m||!names(m.name)||typeof m.active!=='boolean'||!Array.isArray(m.items)||m.items.length>500||m.flag!==undefined&&!['base','cp','home','international','cash','sos'].includes(m.flag))throw Error('Ongeldige module');
+      const items=new Set();for(const e of m.items){validOccItem(e);if(items.has(e.id))throw Error('Dubbel moduleonderdeel');items.add(e.id)}
+    };
+    const catalogIds=new Set(),subIds=new Set();
+    for(const x of s.central.filter(x=>['occasion-group','rm-module'].includes(x.type))){
+      if(!validId(x.id)||catalogIds.has(x.id))throw Error('Dubbele catalogusgroep');catalogIds.add(x.id);
+      if(x.type==='rm-module')validModule(x.data);
+      else {const g=x.data;if(!names(g.name)||typeof g.active!=='boolean'||!Number.isFinite(g.order)||!Array.isArray(g.subs)||g.subs.length>500)throw Error('Ongeldige hoofdgroep');
+      for(const sub of g.subs){validOccSub(sub);if(subIds.has(sub.id))throw Error('Dubbele subgroep');subIds.add(sub.id)}}
+    }
     const profileIds=new Set();
     for(const x of s.central.filter(x=>x.type==='travel-profile')){if(!x.id||profileIds.has(x.id))throw Error('Dubbel reisprofiel');profileIds.add(x.id);validProfile(x.data)}
     const ids=new Set();
@@ -38,6 +60,15 @@ const ReisStorage = (() => {
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts','pouchNames','bags','suppressed'])if(!Array.isArray(t[k]))throw Error('Ontbrekende lijst '+k);
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts'])if(t[k].some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw Error('Ongeldige lijst '+k);
       for(const k of ['pouchNames','bags','suppressed'])if(t[k].some(x=>typeof x!=='string'))throw Error('Ongeldige lijst '+k);
+      if(t.occasionSnapshots!==undefined){
+        if(!Array.isArray(t.occasionSnapshots)||t.occasionSnapshots.length>1000)throw Error('Ongeldige gelegenhedenlijst');
+        const selected=new Set();for(const sub of t.occasionSnapshots){validOccSub(sub);if(selected.has(sub.id)||!validId(sub.groupId)||!names(sub.groupName))throw Error('Ongeldige gelegenheidskopie');selected.add(sub.id)}
+      }
+      if(t.moduleSnapshots!==undefined){
+        if(!Array.isArray(t.moduleSnapshots)||t.moduleSnapshots.length>500)throw Error('Ongeldige modulelijst');
+        const mods=new Set();for(const m of t.moduleSnapshots){validModule(m);if(!validId(m.id)||mods.has(m.id))throw Error('Dubbele modulekopie');mods.add(m.id)}
+      }
+      if(t.clothingRules!==undefined&&(!t.clothingRules||['dailyDivisor','otherDivisor'].some(k=>!Number.isInteger(t.clothingRules[k])||t.clothingRules[k]<1||t.clothingRules[k]>365)))throw Error('Ongeldige kledingberekening');
       if(t.profileSnapshot!==undefined){validProfile(t.profileSnapshot);if(typeof t.profileSnapshot.id!=='string'||!t.profileSnapshot.id||t.profile!=='prof:'+t.profileSnapshot.id)throw Error('Ongeldige reisprofielkopie')}
       for(const r of t.records)if(r.profileLinks!==undefined&&(!Array.isArray(r.profileLinks)||r.profileLinks.some(k=>typeof k!=='string'||!k.startsWith('profile-entry:'))))throw Error('Ongeldige profielkoppeling');
       if(t.customRules!==undefined){

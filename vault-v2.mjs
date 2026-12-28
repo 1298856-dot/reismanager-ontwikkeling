@@ -46,17 +46,18 @@ async function derive(phrase,salt) {
 function aes(iv,aad){return {name:'AES-GCM',iv,additionalData:bytes(aad),tagLength:128}}
 const kinds=new Set(['workspace','backup','conflict-local','conflict-cloud','conflict-base','conflict-bundle','cloud','archive']);
 function binding(d,kind,revision){if(!kinds.has(kind)||(kind==='cloud'?(typeof revision!=='string'||! /^[0-9a-f]{64}$/.test(revision)):(!Number.isSafeInteger(revision)||revision<0)))throw Error('Ongeldige bestemming of revisie');return JSON.stringify([header(d),kind,revision])}
-async function session(d,raw) {
-  const material=await crypto.subtle.importKey('raw',raw,'HKDF',false,['deriveKey']);
+async function session(d,raw,resumed=null) {
+  const material=resumed?null:await crypto.subtle.importKey('raw',raw,'HKDF',false,['deriveKey']);
   const params=info=>({name:'HKDF',hash:'SHA-256',salt:exact(d.salt,16),info:bytes(FORMAT+'|'+info)});
-  let key=await crypto.subtle.deriveKey(params('data-encryption'),material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
-  let tagKey=await crypto.subtle.deriveKey(params('content-fingerprint'),material,{name:'HMAC',hash:'SHA-256',length:256},false,['sign']);
+  let key=resumed?resumed.key:await crypto.subtle.deriveKey(params('data-encryption'),material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  let tagKey=resumed?resumed.tagKey:await crypto.subtle.deriveKey(params('content-fingerprint'),material,{name:'HMAC',hash:'SHA-256',length:256},false,['sign']);
   let epoch=0;
   const descriptor=Object.freeze({...d});
   function get(){if(!key)throw Error('Kluis vergrendeld');return key}
   return Object.freeze({
     descriptor,
     get locked(){return !key},
+    refreshCapability(){return {descriptor,key:get(),tagKey}},
     lock(){epoch++;key=null;tagKey=null},
     async tag(data){
       get();const e=epoch;if(!(data instanceof Uint8Array)||data.length>LIMIT)throw Error('Gegevens buiten de groottegrens');
@@ -99,6 +100,15 @@ export async function unlockVault(d,phrase) {
     raw=new Uint8Array(await crypto.subtle.decrypt(aes(exact(d.wrapIv,12),header(d)),key,exact(d.wrappedKey,48)));
   } catch {throw Error('Wachtzin onjuist of kluis beschadigd')}
   try{return await session(d,raw)}finally{raw.fill(0)}
+}
+// Non-extractable CryptoKeys can be cloned in memory, never serialized as raw key bytes.
+export async function resumeVault(d,capability){
+ check(d);
+ const c=capability,k=c?.key,h=c?.tagKey;
+ if(!c||!c.descriptor||descriptorKeys.some(name=>c.descriptor[name]!==d[name])||
+ !k||k.type!=='secret'||k.extractable!==false||k.algorithm?.name!=='AES-GCM'||k.algorithm.length!==256||!k.usages.includes('decrypt')||!k.usages.includes('encrypt')||
+ !h||h.type!=='secret'||h.extractable!==false||h.algorithm?.name!=='HMAC'||h.algorithm.hash?.name!=='SHA-256'||!h.usages.includes('sign'))throw Error('Sessie niet geldig');
+ return session(structuredClone(d),null,c);
 }
 export async function encodeSnapshot(vault,kind,revision,state) {
   const p=bytes(JSON.stringify(state));

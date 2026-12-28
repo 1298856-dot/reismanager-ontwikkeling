@@ -46,7 +46,7 @@ const ReisStorage = (() => {
       const items=new Set();for(const e of m.items){validOccItem(e);if(items.has(e.id))throw Error('Dubbel moduleonderdeel');items.add(e.id)}
     };
     const validTaskModule=m=>{
-      validModule(m);if(!Array.isArray(m.triggers)||!m.triggers.length||m.triggers.length>500||m.triggers.some(x=>!validId(x)||!(x==='always'||/^choice:.+|^group:.+|^answer:(visa|vaccinations|bedding|towels|shampoo|showergel|home):(yes|no|unknown)$/.test(x)))||m.items.some(e=>e.kind!=='task'))throw Error('Ongeldige taakmodule');
+      validModule(m);if(!Array.isArray(m.triggers)||!m.triggers.length||m.triggers.length>500||m.triggers.some(x=>!validId(x)||!(['always','dog:opvang','dog:thuis','flag:cp','unknown-stay-facilities'].includes(x)||/^choice:.+|^group:.+|^answer:(visa|vaccinations|bedding|towels|shampoo|showergel|home):(yes|no|unknown)$/.test(x)))||m.items.some(e=>e.kind!=='task')||m.question!==undefined&&(!m.question||!names(m.question.prompt)||!names(m.question.check))||m.topic!==undefined&&!['destination','transport','stay','climate','clothing','outdoor','rain','sport','golf','social','leisure','dogs','party','health','office','home','base','profile','other'].includes(m.topic))throw Error('Ongeldige taakmodule');
     };
     const catalogIds=new Set(),subIds=new Set();
     for(const x of s.central.filter(x=>['occasion-group','rm-module','flow-task-module'].includes(x.type))){
@@ -74,9 +74,10 @@ const ReisStorage = (() => {
       if(t.flow!==undefined){
         const f=t.flow;if(!f||f.version!==1||typeof f.packReady!=='boolean'||typeof f.taskReady!=='boolean'||!f.answers||!['visa','vaccinations','bedding','towels','shampoo','showergel','home'].every(k=>['yes','no','unknown'].includes(f.answers[k]))||!Array.isArray(f.taskSnapshots)||f.taskSnapshots.length>500)throw Error('Ongeldige reisworkflow');
         for(const k of ['explicit','inferred','blocked','packOff','taskOff'])if(!Array.isArray(f[k])||f[k].length>2000||f[k].some(x=>!validId(x))||new Set(f[k]).size!==f[k].length)throw Error('Ongeldige workflowkeuze');
+        if(f.taskAnswers!==undefined&&(!f.taskAnswers||Array.isArray(f.taskAnswers)||typeof f.taskAnswers!=='object'||Object.keys(f.taskAnswers).length>500||Object.entries(f.taskAnswers).some(([k,v])=>!validId(k)||!['todo','done','unknown','na'].includes(v))))throw Error('Ongeldige taakvraagantwoorden');
         const mid=new Set();for(const m of f.taskSnapshots){validTaskModule(m);if(!validId(m.id)||mid.has(m.id))throw Error('Dubbele taakmodulekopie');mid.add(m.id)}
       }
-      for(const r of t.records){if(r.flowSources!==undefined&&(!Array.isArray(r.flowSources)||r.flowSources.length>2000||r.flowSources.some(x=>!validId(x))))throw Error('Ongeldige workflowkoppeling');if(r.flowIdentity!==undefined&&(!validId(r.flowIdentity)||r.flowIdentity.length>600))throw Error('Ongeldige workflow-identiteit');for(const k of ['flowCreated','flowAutoRetired'])if(r[k]!==undefined&&typeof r[k]!=='boolean')throw Error('Ongeldige workflowstatus')}
+      for(const r of t.records){if(r.flowSources!==undefined&&(!Array.isArray(r.flowSources)||r.flowSources.length>2000||r.flowSources.some(x=>!validId(x))))throw Error('Ongeldige workflowkoppeling');if(r.flowIdentity!==undefined&&(!validId(r.flowIdentity)||r.flowIdentity.length>600))throw Error('Ongeldige workflow-identiteit');for(const k of ['flowCreated','flowAutoRetired','flowQuestionKept'])if(r[k]!==undefined&&typeof r[k]!=='boolean')throw Error('Ongeldige workflowstatus')}
       if(t.clothingRules!==undefined&&(!t.clothingRules||['dailyDivisor','otherDivisor'].some(k=>!Number.isInteger(t.clothingRules[k])||t.clothingRules[k]<1||t.clothingRules[k]>365)))throw Error('Ongeldige kledingberekening');
       if(t.profileSnapshot!==undefined){validProfile(t.profileSnapshot);if(typeof t.profileSnapshot.id!=='string'||!t.profileSnapshot.id||t.profile!=='prof:'+t.profileSnapshot.id)throw Error('Ongeldige reisprofielkopie')}
       for(const r of t.records)if(r.profileLinks!==undefined&&(!Array.isArray(r.profileLinks)||r.profileLinks.some(k=>typeof k!=='string'||!k.startsWith('profile-entry:'))))throw Error('Ongeldige profielkoppeling');

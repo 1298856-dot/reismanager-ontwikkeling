@@ -1,4 +1,4 @@
-/* Reismanager 0.2.8 — one semantic colour system for light and dark. */
+/* Reismanager 0.2.9 — one semantic colour system for light and dark. */
 :root{
  color-scheme:light;
  --ink:#172634;--muted:#46596b;--accent:#075e69;--accent-dark:#104b55;
@@ -677,7 +677,7 @@ body.dialog-open,body.menu-open{overflow:hidden}
 @media print{body.dialog-open,body.menu-open{overflow:visible}}
 
 
-/* 0.2.8 — restrained modern travel interface: navy, graphite and one primary teal. */
+/* 0.2.9 — restrained modern travel interface: navy, graphite and one primary teal. */
 html{font-size:16px}
 body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.5}
 h1,h2,h3{color:var(--ink);font-weight:730;letter-spacing:-.025em}
@@ -854,3 +854,192 @@ input[type=file]::file-selector-button{background:var(--surface-strong);color:va
 .section-tabs button:not(.active):hover{background:var(--surface)}
 .quick-doc,.doc-icon{color:var(--accent)}
 @media(max-width:780px){.compact-row small,.pack-meta,.fold-copy small{font-size:.875rem}}
+
+/* 0.2.9 — meaningful category colours, compact controls and document hierarchy.
+   White text on dark, fixed category colours in both themes. */
+.group-tone{--group-color:#44566e}
+.group-tone.tone-blue{--group-color:#245a89}
+.group-tone.tone-violet{--group-color:#594783}
+.group-tone.tone-teal{--group-color:#12676a}
+.group-tone.tone-green{--group-color:#326847}
+.group-tone.tone-ochre{--group-color:#86551c}
+.group-tone.tone-plum{--group-color:#84465e}
+.group-tone.tone-slate{--group-color:#44566e}
+.tone-gold{--tile:#86551c}.tone-plum{--tile:#594783}
+.pack-groups,.document-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
+.pack-groups>.compact-pack,.document-groups>.doc-group{margin:0;padding:0;min-width:0;border:1px solid var(--group-color);border-radius:8px;box-shadow:none;overflow:hidden}
+.pack-groups>.compact-pack[open],.document-groups>.doc-group[open]{grid-column:1/-1}
+.group-tone>summary{background:var(--group-color);color:#fff}
+.group-tone>summary :is(strong,small,.fold-chevron,.group-name,.group-ready){color:#fff}
+.group-tone>summary>.icon-tile,.group-tone>summary .group-name .icon-tile{background:transparent;color:#fff;width:30px;height:30px}
+.group-tone>summary .icon-tile .ui-icon{width:24px;height:24px}
+.pack-groups>.compact-pack>summary{background:var(--group-color);min-height:58px;padding:10px 12px;gap:8px}
+.pack-groups>.compact-pack>summary::before{color:#fff}
+.pack-groups>.compact-pack>summary>.group-name{flex:1;min-width:0;font-size:1rem}
+.pack-groups>.compact-pack>summary>span{font-size:.875rem;flex-shrink:0;text-align:right}
+.pack-groups>.compact-pack>div{background:var(--paper)}
+.pack-groups .compact-row{padding:9px 12px;min-height:48px}
+.mobile-phase{border:1px solid var(--group-color);border-radius:8px;overflow:hidden;margin:12px 0}
+.mobile-phase>summary,.doc-group>summary{min-height:52px;padding:9px 12px}
+.mobile-phase>.fold-body{background:var(--paper);padding:0 12px}
+.mobile-phase>summary .fold-copy{display:flex;align-items:center;gap:13px;flex-wrap:wrap}
+.mobile-phase>summary .fold-copy small{margin:0}
+.mobile-task-detail>summary{min-height:43px;padding:7px 0}
+.task-detail-body{padding:5px 8px 8px;border-left:3px solid var(--accent)}
+.task-detail-actions{gap:4px 8px}
+.task-detail-actions>.link-button,.task-detail-actions .reorder-controls>.subtle{padding:4px 7px;min-height:30px;font-size:.875rem;font-weight:600;background:transparent;border:0;border-radius:4px;color:var(--accent)}
+.task-detail-actions>.link-button .ui-icon{width:16px;height:16px}
+.task-detail-actions .reorder-controls{gap:2px}
+.task-detail-actions .reorder-controls>.subtle{min-width:28px;width:28px}
+.task-detail-actions .attachment-add{margin:0;background:transparent;border:0;box-shadow:none;border-radius:4px}
+.task-detail-actions .attachment-add>summary{min-height:30px;padding:4px 6px;gap:6px;color:var(--accent);font-size:.875rem}
+.task-detail-actions .attachment-add>summary>.icon-tile{height:20px;width:20px;background:none;color:var(--accent)}
+.task-detail-actions .attachment-add>summary>.icon-tile .ui-icon{height:16px;width:16px}
+.task-detail-actions .attachment-add .fold-copy strong{color:var(--accent);font-weight:600}
+.task-detail-actions .attachment-add>.fold-body{padding:6px 0;background:transparent}
+.task-detail-actions .attachment-actions .subtle{min-height:32px;padding:5px 9px;font-size:.875rem}
+.pack-progress.compact-progress{display:grid;grid-template-columns:minmax(0,auto) minmax(100px,1fr);align-items:center;gap:16px;margin:0 0 12px;padding:11px 14px;background:var(--surface-strong);border-radius:8px}
+.pack-progress .progress-label{display:flex;justify-content:flex-start;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
+.pack-progress .progress-label small{margin:0}
+.pack-progress .progress{margin:0}
+.list-tools{gap:8px;margin-bottom:12px}
+.list-tools .search-control{min-height:44px}
+.list-tools .filter-fold,.list-tools .compact-options{border-radius:7px}
+.list-tools .filter-fold>summary,.list-tools .compact-options>summary{min-height:44px;padding:7px 10px}
+.list-tools .filter-fold .icon-tile,.list-tools .compact-options .icon-tile{width:27px;height:27px;background:transparent}
+.list-tools .filter-fold .icon-tile .ui-icon,.list-tools .compact-options .icon-tile .ui-icon{width:19px;height:19px}
+.task-filterbar select,.field select{height:auto;min-height:44px;padding:8px 10px;line-height:1.35}
+.task-filterbar>label{min-width:0}
+.doc-group .fold-body{background:var(--surface-strong);padding:10px}
+.document-tiles{grid-template-columns:repeat(auto-fill,minmax(min(100%,255px),1fr));align-items:stretch;gap:8px}
+.document-tile{min-height:86px;padding:10px 11px;gap:9px;align-items:flex-start;border-radius:6px;border-left:3px solid #245a89}
+.document-tile.note-tile{border-left-color:#86551c}
+.document-tile>.icon-tile{width:30px;height:30px;margin-top:3px;flex:none;border-radius:5px}
+.document-tile>.icon-tile .ui-icon{height:20px;width:20px}
+.document-copy{display:flex;flex-direction:column;align-items:flex-start;gap:3px;flex:1;min-width:0}
+.document-copy .doc-type{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em;font-weight:700;color:var(--accent)}
+.document-copy strong{font-size:.95rem;line-height:1.3;overflow-wrap:anywhere;white-space:normal}
+.document-copy small{font-size:.81rem;line-height:1.3;overflow-wrap:anywhere}
+.document-tile>.ui-icon:last-child{width:17px;height:17px;align-self:center;flex:none}
+.document-groups .doc-group{min-height:0}
+.document-groups .doc-group>summary .fold-copy strong,.document-groups .doc-group>summary .fold-copy small{color:white}
+.active-profile{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px;background:#245a89;color:#fff;border-radius:8px}
+.active-profile>div{display:flex;gap:10px;align-items:center;min-width:0}
+.active-profile>div>span:last-child{display:grid;gap:2px}
+.active-profile small{color:#fff;opacity:.92}
+.active-profile strong{font-size:1.25rem}
+.active-profile .icon-tile{background:transparent}
+.profile-base-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.profile-base{border:1px solid var(--group-color);border-radius:7px;overflow:hidden;background:var(--paper)}
+.profile-base-heading{padding:10px 12px;background:var(--group-color);color:#fff;display:flex;align-items:center;gap:9px}
+.profile-base-heading .ui-icon{width:22px;height:22px}
+.profile-base-heading strong{flex:1}
+.profile-base-heading .active-label{font-size:.78rem;border:1px solid #fff;border-radius:4px;padding:2px 6px}
+.profile-base>p{padding:0 12px;margin:10px 0}
+.profile-base>.profile-actions{padding:0 12px 10px;gap:6px}
+.profile-card.group-tone>summary{background:var(--group-color);color:white;padding:10px 12px;border-radius:6px}
+.profile-card.group-tone>summary small{color:#fff}
+.profile-card .profile-body{background:var(--surface)}
+/* Itinerary cards have a consistent label/value layout, without action buttons. */
+.compact-itinerary{max-width:none;padding:17px;background:var(--surface);border:1px solid var(--line);border-radius:9px;font-size:15px}
+.compact-day{margin-bottom:20px}
+.compact-day h2{background:#374b64;color:white;padding:9px 12px;font-size:1rem;border-radius:6px;margin-bottom:8px}
+.compact-entry{--event-color:#245a89;display:grid;grid-template-columns:110px minmax(0,1fr);align-items:start;gap:8px;padding:0;margin:0 0 8px;border:0;background:transparent}
+.compact-entry.itinerary-stay{--event-color:#594783}
+.compact-entry.itinerary-activity{--event-color:#84465e}
+.compact-entry.compact-route{--event-color:#12676a}
+.compact-copy{border:1px solid var(--line);border-left:4px solid var(--event-color);border-radius:6px;background:var(--paper);overflow:hidden}
+.compact-time{padding:11px 3px;color:var(--ink);font-size:.96rem}
+.itinerary-card-heading{background:var(--event-color);color:#fff;display:flex;align-items:center;gap:9px;padding:8px 10px;line-height:1.35}
+.itinerary-card-heading>.ui-icon{width:22px;height:22px;flex:none}
+.itinerary-card-heading>strong{font-size:1rem}
+.itinerary-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 13px;margin:0;padding:10px 12px}
+.itinerary-fields>div{min-width:0}
+.itinerary-fields dt,.field-caption{font-size:.76rem;line-height:1.35;font-weight:650;color:var(--muted)}
+.itinerary-fields dd{margin:2px 0 0;font-size:.95rem;line-height:1.35;color:var(--ink);overflow-wrap:anywhere}
+.compact-context .itinerary-card-heading{padding:6px 10px}
+.compact-context .itinerary-fields{padding:7px 12px}
+.itinerary-notes,.itinerary-files{padding:8px 12px;border-top:1px solid var(--line);background:var(--surface)}
+.compact-note{margin:0;overflow-wrap:anywhere}
+.compact-copy>.compact-note{padding:8px 12px;border-top:1px solid var(--line)}
+.compact-note strong{display:flex;gap:5px;align-items:center;color:var(--ink);font-size:.875rem}
+.compact-note p{font-size:.875rem;white-space:pre-wrap;margin:3px 0 0;line-height:1.4}
+.compact-note .ui-icon,.itinerary-files .ui-icon{height:15px;width:15px;flex:none}
+.itinerary-files ul{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px}
+.itinerary-files li{display:flex;gap:6px;align-items:flex-start;font-size:.875rem}
+.itinerary-files li span{overflow-wrap:anywhere;min-width:0}
+.compact-copy>.compact-warning{padding:6px 12px;border-top:1px solid var(--line)}
+/* The header and scrollable body are siblings: they can never cover each other.
+   Keep the footer in the normal scroll flow so the last field stays reachable. */
+.dialog{display:flex;flex-direction:column;width:min(760px,100%);max-height:min(90dvh,calc(100dvh - 26px));padding:0;overflow:hidden;scroll-padding:0}
+.dialog-top{position:static;flex:0 0 auto;margin:0;padding:12px 20px;align-items:center;min-height:62px;border-bottom:1px solid var(--line);background:var(--surface-strong)}
+.dialog-top h2{font-size:1.3rem;line-height:1.3;margin:0}
+.dialog-top .icon-button{width:42px;height:42px}
+#modal-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;padding:18px 20px 20px;scroll-padding:12px}
+#modal-form>.dialog-actions{position:static;z-index:auto;margin-top:16px;padding:12px 0 0;background:transparent}
+#modal-body .form-grid{gap:12px 16px;align-items:start}
+#modal-body .field{gap:4px}
+#modal-body .field :is(input:not([type=checkbox]):not([type=radio]),select){width:100%;min-height:44px;padding:9px 11px;line-height:1.3;border-radius:6px}
+#modal-body .field label{line-height:1.35;margin-bottom:4px}
+.record-options{border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 10px}
+.record-options summary{font-weight:650;color:var(--accent);cursor:pointer;padding:5px}
+.record-option-actions{display:flex;gap:7px;flex-wrap:wrap;padding-top:7px}
+.record-option-actions>small{flex:1 1 100%}
+.record-option-actions>.subtle{min-height:36px;font-size:.875rem;padding:6px 9px}
+@media(min-width:781px){
+ .list-tools{grid-template-columns:minmax(200px,1fr) minmax(190px,1fr) minmax(140px,auto)}
+ .list-tools:has(.filter-fold[open])>.search-control{grid-column:1/-1}
+ .list-tools:has(.filter-fold[open])>.compact-options{grid-column:1/-1}
+}
+@media(max-width:780px){
+ .pack-groups,.document-groups,.profile-base-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+ .pack-groups>.compact-pack>summary{min-height:52px}
+ .pack-progress.compact-progress{grid-template-columns:1fr;gap:8px}
+ .task-detail-actions>.link-button,.task-detail-actions .reorder-controls>.subtle,.task-detail-actions .attachment-add>summary,.task-detail-actions .attachment-actions .subtle{min-height:44px}
+ .task-detail-actions .reorder-controls>.subtle{min-width:44px}
+ .mobile-phase>summary .fold-copy{display:block}
+ .mobile-phase>summary .fold-copy small{margin-top:3px}
+ .document-tiles{grid-template-columns:1fr}
+ .document-tile{min-height:68px}
+ .compact-itinerary{padding:9px;border-radius:7px}
+ .compact-entry{grid-template-columns:1fr;gap:2px}
+ .compact-time{padding:4px 4px 1px;font-size:.9rem}
+ .compact-entry.compact-context .compact-time{display:none}
+ .itinerary-fields{grid-template-columns:repeat(2,minmax(0,1fr));padding:9px;gap:9px}
+ .itinerary-card-heading>strong{font-size:.95rem}
+ .dialog{max-height:calc(100dvh - 26px);border-radius:10px}
+ .dialog-top{padding:8px 12px;min-height:56px}
+ #modal-body{padding:13px 12px 15px}
+ #modal-body .form-grid{grid-template-columns:1fr;gap:11px}
+ #modal-form>.dialog-actions{padding-bottom:env(safe-area-inset-bottom)}
+}
+@media print{
+ #print-itinerary .compact-itinerary{background:white;padding:0;border:0}
+ #print-itinerary .compact-day h2{background:white;color:#111;border-bottom:1px solid #555;font-size:11pt}
+ #print-itinerary .compact-entry{grid-template-columns:23mm minmax(0,1fr);gap:2mm;margin:0 0 2mm;padding:0;border:0}
+ #print-itinerary .compact-copy{background:#fff;border:1px solid #999;border-left:2px solid #555}
+ #print-itinerary .itinerary-card-heading{background:#fff;color:#111;border-bottom:1px solid #bbb;padding:1.4mm 2mm}
+ #print-itinerary .itinerary-card-heading strong{font-size:10pt}
+ #print-itinerary .itinerary-card-heading>.ui-icon{width:4mm;height:4mm}
+ #print-itinerary .itinerary-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:1mm 3mm;padding:2mm}
+ #print-itinerary .itinerary-fields dt,#print-itinerary .field-caption{font-size:8pt}
+ #print-itinerary .itinerary-fields dd,#print-itinerary .compact-note p,#print-itinerary .itinerary-files li{font-size:9pt}
+ #print-itinerary .compact-time{font-size:10pt;padding:2mm 0}
+ #print-itinerary .itinerary-notes,#print-itinerary .itinerary-files,#print-itinerary .compact-copy>.compact-note{padding:1.5mm 2mm;background:white}
+}
+/* Explicit white group metadata, including pack counts that previously inherited muted text. */
+.pack-groups>.compact-pack>summary>span{color:#fff}
+.pack-groups>.compact-pack>summary .group-name .icon-tile{background:transparent;color:#fff;width:30px;height:30px}
+.dialog-top h2{max-height:min(28dvh,156px);overflow:auto}
+#modal-body .field select,.task-filterbar select{
+ appearance:none;-webkit-appearance:none;padding-right:34px;
+ background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+ background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat
+}
+@media(min-width:781px){
+ .list-tools:has(.filter-fold[open])>.search-control{grid-column:1/3;grid-row:1}
+ .list-tools:has(.filter-fold[open])>.compact-options:not([open]){grid-column:3;grid-row:1}
+ .list-tools:has(.filter-fold[open])>.filter-fold{grid-column:1/-1;grid-row:2}
+ .list-tools:has(.filter-fold[open])>.compact-options[open]{grid-column:1/-1;grid-row:3}
+ .list-tools:has(.filter-fold[open]):not(:has(.compact-options))>.search-control{grid-column:1/-1}
+}

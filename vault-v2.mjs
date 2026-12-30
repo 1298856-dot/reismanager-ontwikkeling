@@ -13,8 +13,12 @@ function b64(a) {
   return btoa(s);
 }
 function un64(s, max=LIMIT+16) {
-  if(typeof s!=='string'||s.length>Math.ceil(max/3)*4||! /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) throw Error('Ongeldige codering');
-  const a=Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  // Linear character/padding validation: avoid recursive regexp overflow on large, valid ciphertext.
+  if(typeof s!=='string'||s.length>Math.ceil(max/3)*4||s.length%4!==0||/[^A-Za-z0-9+/=]/.test(s)) throw Error('Ongeldige codering');
+  const pad=s.indexOf('=');
+  if(pad!==-1&&(pad<s.length-2||s.slice(pad)!=='='.repeat(s.length-pad)))throw Error('Ongeldige codering');
+  const binary=atob(s),a=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++)a[i]=binary.charCodeAt(i);
   if(a.length>max||b64(a)!==s)throw Error('Ongeldige codering');
   return a;
 }

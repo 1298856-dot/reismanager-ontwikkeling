@@ -7,8 +7,9 @@ const ReisStorage = (() => {
   function fromData(data, type){
     const m=/^data:([^;,]*);base64,([A-Za-z0-9+/]*={0,2})$/.exec(data||'');
     if(!m||!mimetypes[type]||![mimetypes[type],'','application/octet-stream'].includes(m[1]))throw Error('Ongeldig bijlageformaat');
-    const bytes=Uint8Array.from(atob(m[2]),c=>c.charCodeAt(0));
-    if(!bytes.length||bytes.length>500000)throw Error('Bijlage buiten de groottegrens');
+    const binary=atob(m[2]),bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+    if(!bytes.length||bytes.length>2000000)throw Error('Bijlage buiten de groottegrens');
     return bytes;
   }
   function toData(bytes,type){
@@ -78,6 +79,17 @@ const ReisStorage = (() => {
         const mid=new Set();for(const m of f.taskSnapshots){validTaskModule(m);if(!validId(m.id)||mid.has(m.id))throw Error('Dubbele taakmodulekopie');mid.add(m.id)}
       }
       for(const r of t.records){if(r.flowSources!==undefined&&(!Array.isArray(r.flowSources)||r.flowSources.length>2000||r.flowSources.some(x=>!validId(x))))throw Error('Ongeldige workflowkoppeling');if(r.flowIdentity!==undefined&&(!validId(r.flowIdentity)||r.flowIdentity.length>600))throw Error('Ongeldige workflow-identiteit');for(const k of ['flowCreated','flowAutoRetired','flowQuestionKept'])if(r[k]!==undefined&&typeof r[k]!=='boolean')throw Error('Ongeldige workflowstatus')}
+      if(t.occasionItemEdits!==undefined){
+        if(!Array.isArray(t.occasionItemEdits)||t.occasionItemEdits.length>10000)throw Error('Ongeldige lokale gelegenheidscorrecties');
+        const keys=new Set();for(const e of t.occasionItemEdits){if(!e||!validId(e.subId)||typeof e.key!=='string'||e.key.length>1600||keys.has(JSON.stringify([e.subId,e.key])))throw Error('Ongeldige lokale gelegenheidscorrectie');keys.add(JSON.stringify([e.subId,e.key]));if(e.item!==null){validOccItem(e.item);if(e.item.kind!=='item')throw Error('Ongeldig lokaal Item')}}
+      }
+      if(t.flow?.singleModules!==undefined&&(!Array.isArray(t.flow.singleModules)||t.flow.singleModules.length>1000||t.flow.singleModules.some(x=>!validId(x))||new Set(t.flow.singleModules).size!==t.flow.singleModules.length))throw Error('Ongeldige afzonderlijke modulekeuzes');
+      for(const r of t.records){
+        if(r.occasionLinks!==undefined&&(!Array.isArray(r.occasionLinks)||r.occasionLinks.length>1000||r.occasionLinks.some(x=>!validId(x))||new Set(r.occasionLinks).size!==r.occasionLinks.length))throw Error('Ongeldige Itemkoppelingen');
+        if(r.separateId!==undefined&&!validId(r.separateId))throw Error('Ongeldige afzonderlijke Itemidentiteit');
+        if(r.checklist!==undefined){if(r.kind!=='task'||!Array.isArray(r.checklist)||r.checklist.length>500)throw Error('Ongeldige afvinklijst');const seen=new Set();for(const x of r.checklist){if(!x||!validId(x.id)||seen.has(x.id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>200||typeof x.done!=='boolean')throw Error('Ongeldige lijstregel');seen.add(x.id)}}
+      }
+      for(const a of t.activities)if(a.visitStatus!==undefined&&!['Nog te doen','Bezocht','Overgeslagen'].includes(a.visitStatus))throw Error('Ongeldige bezoekstatus');
       if(t.clothingRules!==undefined&&(!t.clothingRules||['dailyDivisor','otherDivisor'].some(k=>!Number.isInteger(t.clothingRules[k])||t.clothingRules[k]<1||t.clothingRules[k]>365)))throw Error('Ongeldige kledingberekening');
       if(t.profileSnapshot!==undefined){validProfile(t.profileSnapshot);if(typeof t.profileSnapshot.id!=='string'||!t.profileSnapshot.id||t.profile!=='prof:'+t.profileSnapshot.id)throw Error('Ongeldige reisprofielkopie')}
       for(const r of t.records)if(r.profileLinks!==undefined&&(!Array.isArray(r.profileLinks)||r.profileLinks.some(k=>typeof k!=='string'||!k.startsWith('profile-entry:'))))throw Error('Ongeldige profielkoppeling');

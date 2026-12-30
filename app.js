@@ -1,5 +1,5 @@
 "use strict";
-const DEV_VERSION='0.2.14';
+const DEV_VERSION='0.2.15';
 // Device-only display preference; does not enter the travel vault, backups or Google sync.
 const APPEARANCE_KEY='reismanager-appearance-v1';
 const APPEARANCE_MODES=['light','dark','system'];
@@ -111,13 +111,20 @@ function rmGroup(id){return rmGroups(true).find(g=>g.id===id)}
 function rmSub(id){for(const g of rmGroups(true)){const s=g.subs.find(s=>s.id===id);if(s)return {g,s}}return {}}
 function rmSelected(t){return Array.isArray(t.occasionSnapshots)?t.occasionSnapshots:[]}
 function rmSnapshot(g,s){return {...clone(s),groupId:g.id,groupName:g.name}}
-function rmToggle(t,id,checked){const {g,s}=rmSub(id);if(checked&&(!g||g.deleted||!g.active||!s.active||s.deleted))return false;t.occasionSnapshots=rmSelected(t).filter(x=>x.id!==id);if(checked)t.occasionSnapshots.push(rmSnapshot(g,s));t.dirty=true;return true}
-function rmExact(a,b){return a&&b&&rmNorm(a.label)===rmNorm(b.label)&&(a.owner||'Ikzelf')===(b.owner||'Ikzelf')&&(!a.unit||!b.unit||a.unit===b.unit)}
+function rmToggle(t,id,checked){const {g,s}=rmSub(id);if(checked&&(!g||g.deleted||!g.active||!s.active||s.deleted))return false;t.occasionSnapshots=rmSelected(t).filter(x=>x.id!==id);if(checked)t.occasionSnapshots.push(rm215Snapshot(t,g,s));t.dirty=true;return true}
+function rmCatalogId(x){return x?.catalogItemId||x?.occasionItemId||(x?.id?.startsWith('item:')?x.id:'')}
+function rmExact(a,b){
+ if(!a||!b||(a.owner||'Ikzelf')!==(b.owner||'Ikzelf')||(a.separateId||'')!==(b.separateId||'')||a.unit&&b.unit&&a.unit!==b.unit)return false;
+ const ai=rmCatalogId(a),bi=rmCatalogId(b);
+ if(ai&&bi&&ai===bi)return true;
+ if((a.catalogDistinct||b.catalogDistinct)&&ai!==bi)return false;
+ return rmNorm(a.label)===rmNorm(b.label)
+}
 function rmRequirements(t){
  const map=new Map();
  for(const s of rmSelected(t).filter(s=>!t.flow||rfIsDirect(s)||!t.flow.packOff.includes('occ:'+s.id)))for(const x of s.items||[]){
    if(!x||!x.label||!x.id||!['Ikzelf','Samen','Honden','Partner'].includes(x.owner)&&!travelers(t).some(p=>p.id===x.owner))continue;
-   const key=x.id+'|'+x.owner;
+   const key=JSON.stringify([x.id,x.owner,x.separateId||'',x.unit||'']);
    let r=map.get(key)||[...map.values()].find(y=>rmExact(y,x));
    if(!r)map.set(key,r={...clone(x),key:'occasion-item:'+key,occasionIds:[],occasionItemId:x.id,occasionItemIds:[x.id],reason:''});
    else if(r.unit!==x.unit||r.qty==null||x.qty==null){r.qty=null;if(r.unit!==x.unit)r.unit=''}else r.qty=Math.max(r.qty,x.qty);
@@ -126,8 +133,8 @@ function rmRequirements(t){
  for(const r of map.values())r.reason='Gelegenheid · '+rmSelected(t).filter(s=>r.occasionIds.includes(s.id)).map(s=>s.name).join(' · ');
  return [...map.values()];
 }
-function rmMatches(r,p){return r.kind==='item'&&(((r.occasionItemId===p.occasionItemId||p.occasionItemIds?.includes(r.occasionItemId))&&r.owner===p.owner)||rmExact(r,p))}
-function rmOccasionIds(t,r){return [...new Set(rmRequirements(t).filter(p=>rmMatches(r,p)).flatMap(p=>p.occasionIds))]}
+function rmMatches(r,p){return r.kind==='item'&&(rmExact(r,p)||(!r.catalogDistinct&&!p.catalogDistinct&&(r.separateId||'')===(p.separateId||'')&&p.occasionItemIds?.includes(r.occasionItemId)&&r.owner===p.owner&&(!r.unit||!p.unit||r.unit===p.unit)))}
+function rmOccasionIds(t,r){return rm215OccIndex(t,[r]).get(r.id)||[]}
 function rmAddProposals(t,list){
  if(t.flow)return;
  for(const p of rmRequirements(t)){
@@ -173,9 +180,9 @@ function rmEditSub(g,s){
  })
 }
 function rmAllItems(){const map=new Map();for(const g of rmGroups())for(const s of g.subs.filter(s=>!s.deleted))for(const x of s.items)if(!map.has(x.id+'|'+x.owner))map.set(x.id+'|'+x.owner,x);return [...map.values()]}
-function rmBulk(id){const {g,s}=rmSub(id);if(!s)return;openModal('Items toevoegen · '+s.name,modalForm('<div class="field full-row"><label>Een Item per regel</label><textarea name="names" rows="6" required maxlength="12000"></textarea></div>'+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],'Ikzelf')+modalSelect('cat','Categorie',categories,'Overig'),'Toevoegen'),fd=>{const names=String(fd.get('names')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(names.some(x=>x.length>100)||s.items.length+names.length>500){toast('Maximaal 100 tekens per naam en 500 Items per subgroep');return}for(const label of names){const candidate=rmItem(label,fd.get('owner'),fd.get('cat')),old=rmAllItems().find(x=>rmExact(x,candidate));const item=old?clone(old):candidate;if(!s.items.some(x=>x.id===item.id&&x.owner===item.owner))s.items.push(item)}rmSaveGroup(g);change();render();rmEditSub(g,s)})}
-function rmLink(id){const {g,s}=rmSub(id);if(!s)return;const items=rmAllItems().filter(x=>!s.items.some(y=>y.id===x.id&&y.owner===x.owner));openModal('Koppel bestaand Item',modalForm('<div class="full-row multi-links">'+items.map((x,i)=>'<label class="link-choice"><input type="checkbox" name="link" value="'+i+'"> '+esc(x.label)+' · '+esc(x.owner)+'</label>').join('')+'</div>','Koppelen'),fd=>{const keys=fd.getAll?fd.getAll('link'):[];for(const k of keys)if(items[Number(k)]&&s.items.length<500)s.items.push(clone(items[Number(k)]));rmSaveGroup(g);change();render();rmEditSub(g,s)})}
-function rmEditItem(id,index){const {g,s}=rmSub(id),x=s?.items[index];if(!x)return;openModal('Item bewerken',modalForm(modalField('label','Naam',x.label,'text','required maxlength="100"')+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],x.owner)+modalSelect('cat','Categorie',categories,x.cat)+modalField('qty','Aantal (leeg = bepalen)',x.qty??'','number','min="0" max="999" step="1"')+modalSelect('unit','Eenheid',['','stuk','paar','set','lijst'],x.unit||'')+'<p class="full-row">Naam wordt voor alle cataloguskoppelingen van ditzelfde Item gewijzigd. Aantal, eenheid en persoon alleen hier. Bestaande reizen behouden hun kopie.</p>'),fd=>{const label=String(fd.get('label')||'').trim(),qty=fd.get('qty')===''?null:Number(fd.get('qty'));if(!label||qty!==null&&(!Number.isInteger(qty)||qty<0||qty>999))return;if(s.items.some(y=>y!==x&&y.id===x.id&&y.owner===fd.get('owner'))){toast('Deze koppeling bestaat al voor die persoon');return}const priorLabel=x.label;Object.assign(x,{label,owner:fd.get('owner'),cat:fd.get('cat'),qty,unit:fd.get('unit')});if(label!==priorLabel){for(const other of rmGroups()){const current=other.id===g.id?g:other;let updated=false;for(const sub of current.subs)for(const item of sub.items)if(item.id===x.id){item.label=label;updated=true}if(updated)rmSaveGroup(current)}}rmSaveGroup(g);change();render();rmEditSub(g,s)})}
+function rmBulk(id){const {g,s}=rmSub(id);if(!s)return;openModal('Items toevoegen · '+s.name,modalForm('<div class="field full-row"><label>Een Item per regel</label><textarea name="names" rows="6" required maxlength="12000"></textarea></div>'+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],'Ikzelf')+modalSelect('cat','Categorie',categories,'Overig')+modalSelect('identity','Identieke naam',['Bestaand Item koppelen','Bewust nieuw Item'],'Bestaand Item koppelen'),'Toevoegen'),fd=>{const names=String(fd.get('names')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(names.some(x=>x.length>100)||s.items.length+names.length>500){toast('Maximaal 100 tekens per naam en 500 Items per subgroep');return}for(const label of names){const candidate=rmItem(label,fd.get('owner'),fd.get('cat')),old=rmAllItems().find(x=>rmExact(x,candidate));const item=fd.get('identity')==='Bewust nieuw Item'?{...candidate,id:'item:'+uid(),catalogDistinct:true}:old?clone(old):candidate;delete item.separateId;if(!s.items.some(x=>x.id===item.id&&x.owner===item.owner))s.items.push(item)}rmSaveGroup(g);change();render();rmEditSub(g,s)})}
+function rmLink(id){const {g,s}=rmSub(id);if(!s)return;const items=rmAllItems().filter(x=>!s.items.some(y=>y.id===x.id&&y.owner===x.owner));openModal('Koppel bestaand Item',modalForm('<div class="field full-row"><label>Zoek op naam of synoniem</label><input id="rm215-catalog-search" type="search" placeholder="Zoeken…"></div><div class="full-row multi-links">'+items.map((x,i)=>'<label class="link-choice"><input type="checkbox" name="link" value="'+i+'"> '+esc(x.label)+' · '+esc(x.owner)+(x.aliases?.length?' · '+esc(x.aliases.join(', ')):'')+'</label>').join('')+'</div>','Koppelen'),fd=>{const keys=fd.getAll?fd.getAll('link'):[];for(const k of keys)if(items[Number(k)]&&s.items.length<500){const item=clone(items[Number(k)]);delete item.separateId;s.items.push(item)}rmSaveGroup(g);change();render();rmEditSub(g,s)})}
+function rmEditItem(id,index){const {g,s}=rmSub(id),x=s?.items[index];if(!x)return;openModal('Item bewerken',modalForm(modalField('label','Naam',x.label,'text','required maxlength="100"')+modalField('aliases','Synoniemen (optioneel, komma’s)',(x.aliases||[]).join(', '),'text','maxlength="300"')+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],x.owner)+modalSelect('cat','Categorie',categories,x.cat)+modalField('qty','Aantal (leeg = bepalen)',x.qty??'','number','min="0" max="999" step="1"')+modalSelect('unit','Eenheid',['','stuk','paar','set','lijst'],x.unit||'')+modalSelect('usage','Gebruik in deze subgroep',['Gedeeld','Apart meenemen'],x.separateId?'Apart meenemen':'Gedeeld')+'<p class="full-row">Naam wordt voor alle cataloguskoppelingen van ditzelfde Item gewijzigd. Aantal, eenheid en persoon alleen hier. Bestaande reizen behouden hun kopie.</p>'),fd=>{const label=String(fd.get('label')||'').trim(),qty=fd.get('qty')===''?null:Number(fd.get('qty'));if(!label||qty!==null&&(!Number.isInteger(qty)||qty<0||qty>999))return;if(s.items.some(y=>y!==x&&y.id===x.id&&y.owner===fd.get('owner'))){toast('Deze koppeling bestaat al voor die persoon');return}const priorLabel=x.label,aliases=fd.has('aliases')?String(fd.get('aliases')).split(',').map(a=>a.trim()).filter(Boolean):x.aliases||[];Object.assign(x,{label,aliases,owner:fd.get('owner'),cat:fd.get('cat'),qty,unit:fd.get('unit')});if(fd.has('usage')){if(fd.get('usage')==='Apart meenemen')x.separateId=x.separateId||'separate:'+uid();else delete x.separateId}if(label!==priorLabel||fd.has('aliases')){for(const other of rmGroups()){const current=other.id===g.id?g:other;let updated=false;for(const sub of current.subs)for(const item of sub.items)if(item.id===x.id){item.label=label;item.aliases=aliases;updated=true}if(updated)rmSaveGroup(current)}}rmSaveGroup(g);change();render();rmEditSub(g,s)})}
 function rmMoveItem(id,index){const {g,s}=rmSub(id),x=s?.items[index];if(!x)return;const targets=rmGroups().flatMap(g=>g.subs.filter(s=>!s.deleted&&s.id!==id).map(s=>({g,s})));openModal('Verplaats '+x.label,modalForm('<div class="field full-row"><label>Naar</label><select name="target">'+targets.map(({g,s})=>'<option value="'+esc(s.id)+'">'+esc(g.name+' · '+s.name)+'</option>').join('')+'</select></div>','Verplaatsen'),fd=>{const dest=targets.find(y=>y.s.id===fd.get('target'));if(!dest)return;const same=dest.g.id===g.id,ds=same?g.subs.find(y=>y.id===dest.s.id):dest.s;if(!ds.items.some(y=>y.id===x.id&&y.owner===x.owner))ds.items.push(clone(x));s.items.splice(index,1);rmSaveGroup(g);if(!same)rmSaveGroup(dest.g);change();render();rmEditSub(g,s)})}
 function rmOccAction(a,b,t){const id=b.dataset.id,idx=Number(b.dataset.index);switch(a){
  case 'occ-manage':rmManage();break;
@@ -186,7 +193,7 @@ function rmOccAction(a,b,t){const id=b.dataset.id,idx=Number(b.dataset.index);sw
  case 'occ-preview':rmPreview(t,id);break;
  case 'occ-unselect':rmToggle(t,id,false);change();render();break;
  case 'occ-refresh':openModal('Gekozen gelegenheden vernieuwen?','<p>Nieuwe groepsinhoud wordt als reiskopie overgenomen. Bestaande Items, aantallen en afvinkstatus blijven behouden. Verwijderde groepen blijven als oude keuze beschikbaar.</p>'+btn('Vernieuwen','occ-confirm-refresh')+btn('Annuleren','close','subtle'));break;
- case 'occ-confirm-refresh':t.occasionSnapshots=rmSelected(t).map(s=>{const x=rmSub(s.id);return x.g&&!x.g.deleted&&x.g.active&&!x.s.deleted&&x.s.active?rmSnapshot(x.g,x.s):s});change();closeModal();render();break;
+ case 'occ-confirm-refresh':t.occasionSnapshots=rmSelected(t).map(s=>{const x=rmSub(s.id);return x.g&&!x.g.deleted&&x.g.active&&!x.s.deleted&&x.s.active?rm215Snapshot(t,x.g,x.s):s});change();closeModal();render();break;
  case 'occ-infer':{const ids=rmInferred(t),rows=rmGroups().filter(g=>g.active).flatMap(g=>g.subs.filter(s=>s.active&&!s.deleted&&ids.has(s.id)&&!rmSelected(t).some(x=>x.id===s.id)));openModal('Keuzes uit reisgegevens',modalForm('<div class="full-row">'+(rows.map(s=>'<label class="option"><input type="checkbox" name="inferred" value="'+esc(s.id)+'"> '+esc(s.name)+'</label>').join('')||'<p>Geen aanvullende keuzes gevonden.</p>')+'</div>','Selecties overnemen'),fd=>{for(const id of fd.getAll?fd.getAll('inferred'):[])rmToggle(t,id,true);change();closeModal();render()});break}
  case 'occ-delete-group':case 'occ-delete-sub':{openModal('Verwijderen uit catalogus?','<p>Gekozen reizen houden hun eigen kopie; bestaande Items blijven behouden.</p>'+btn('Verwijder',a==='occ-delete-group'?'occ-confirm-group':'occ-confirm-sub','danger','data-id="'+esc(id)+'"')+btn('Annuleren','close','subtle'));break}
  case 'occ-confirm-group':{const g=rmGroup(id);if(g){g.deleted=true;rmSaveGroup(g);change();render();rmManage()}break}
@@ -253,7 +260,7 @@ function rmModulePanel(t){
 function rmModuleManage(){openModal('Modules beheren',btn('+ Module','module-add','button')+rmModules().map(m=>'<div class="list-row"><div class="grow"><strong>'+esc(m.name)+'</strong><small>'+m.items.length+' onderdelen'+(m.active?'':' · uit')+'</small></div>'+btn('Bewerk','module-edit','subtle','data-id="'+esc(m.id)+'"')+'</div>').join('')+'<div class="dialog-actions">'+btn('Gereed','close')+'</div>')}
 function rmModuleEdit(m){
  const d=m||{id:'rm-module:'+uid(),name:'',description:'',active:true,items:[]};
- openModal(m?'Module bewerken':'Nieuwe module',modalForm(modalField('name','Naam',d.name,'text','required maxlength="100"')+modalField('description','Uitleg',d.description||'')+modalSelect('active','Status',['Actief','Uitgeschakeld'],d.active?'Actief':'Uitgeschakeld')+(m?'<details class="record-options full-row" '+(m.items.length<=2?'open':'')+'><summary>Inhoud · '+m.items.length+'</summary>'+m.items.map((x,i)=>'<div class="rf-linked-row"><span><strong>'+esc(x.label)+'</strong><small>'+esc(x.kind==='task'?'Taak':x.cat)+'</small></span>'+rfIconAction('edit','module-item-edit','Bewerk '+x.label,m.id,i)+rfIconAction('route','module-item-move','Verplaats '+x.label,m.id,i)+rfIconAction('trash','module-item-unlink','Ontkoppel '+x.label,m.id,i,true)+'</div>').join('')+'<div class="toolbar">'+btn('+ Items (bulk)','module-bulk','subtle','type="button" data-id="'+esc(m.id)+'"')+btn('+ Taak','module-task-add','subtle','type="button" data-id="'+esc(m.id)+'"')+(!m.flag?btn('Verwijder module','module-delete','danger','type="button" data-id="'+esc(m.id)+'"'):'')+'</div></details>':'')),fd=>{const name=String(fd.get('name')||'').trim();if(!name||rmModules().some(x=>x.id!==d.id&&rmNorm(x.name)===rmNorm(name))){toast('Kies een unieke naam');return}Object.assign(d,{name,description:String(fd.get('description')||''),active:fd.get('active')==='Actief'});rmModuleSave(d);change();render();rmModuleManage()})
+ openModal(m?'Module bewerken':'Nieuwe module',modalForm(modalField('name','Naam',d.name,'text','required maxlength="100"')+modalField('description','Uitleg',d.description||'')+modalSelect('active','Status',['Actief','Uitgeschakeld'],d.active?'Actief':'Uitgeschakeld')+(m?'<details class="record-options full-row" '+(m.items.length<=2?'open':'')+'><summary>Inhoud · '+m.items.length+'</summary>'+m.items.map((x,i)=>'<div class="rf-linked-row"><span><strong>'+esc(x.label)+'</strong><small>'+esc(x.kind==='task'?'Taak':x.cat)+'</small></span>'+rfIconAction('edit','module-item-edit','Bewerk '+x.label,m.id,i)+rfIconAction('route','module-item-move','Verplaats '+x.label,m.id,i)+rfIconAction('trash','module-item-unlink','Ontkoppel '+x.label,m.id,i,true)+'</div>').join('')+'<div class="toolbar">'+btn('+ Items (bulk)','module-bulk','subtle','type="button" data-id="'+esc(m.id)+'"')+btn('+ Taak','module-task-add','subtle','type="button" data-id="'+esc(m.id)+'"')+(!m.flag?btn('Verwijder module','module-delete','danger','type="button" data-id="'+esc(m.id)+'"'):'')+'</div></details>':'')).replace('</div></form>','<button type="submit" name="rmApply" value="yes" class="button rm215-apply">Bewaren en toepassen</button></div></form>'),fd=>{const name=String(fd.get('name')||'').trim();if(!name||rmModules().some(x=>x.id!==d.id&&rmNorm(x.name)===rmNorm(name))){toast('Kies een unieke naam');return}Object.assign(d,{name,description:String(fd.get('description')||''),active:fd.get('active')==='Actief'});rmModuleSave(d);if(fd.get('rmApply')==='yes'){change();rm215ConfirmModule(trip(),d)}else{change();render();rmModuleManage()}})
 }
 function rmModuleBulk(m){if(!m)return;openModal('Items toevoegen · '+m.name,modalForm('<div class="field full-row"><label>Een Item per regel</label><textarea name="names" rows="6" required maxlength="12000"></textarea></div>'+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],'Ikzelf')+modalSelect('cat','Categorie',categories,'Overig'),'Toevoegen'),fd=>{const names=String(fd.get('names')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(names.some(x=>x.length>100)||m.items.length+names.length>500){toast('Controleer de lengte en het aantal');return}for(const label of names){const x=rmItem(label,fd.get('owner'),fd.get('cat'));if(!m.items.some(e=>rmExact(e,x)))m.items.push({...x,id:uid()})}rmModuleSave(m);change();render();rmModuleEdit(m)})}
 function rmModuleItem(m,index,kind='task'){if(!m)return;const x=m.items[index],type=x?.kind||kind;openModal(x?'Moduleonderdeel bewerken':'Taak toevoegen',modalForm(modalField('label','Naam',x?.label||'','text','required maxlength="100"')+modalSelect('owner','Voor wie',['Ikzelf','Samen','Partner','Honden'],x?.owner||'Ikzelf')+(type==='item'?modalField('qty','Aantal (leeg = bepalen)',x?.qty??'','number','min="0" max="999" step="1"')+modalSelect('unit','Eenheid',['','stuk','paar','set','lijst'],x?.unit||'')+modalSelect('cat','Categorie',categories,x?.cat||'Overig'):modalSelect('phase','Fase',phases,x?.phase||phases[0]))),fd=>{const label=String(fd.get('label')||'').trim(),qty=fd.get('qty')===''?null:Number(fd.get('qty'));if(!label||type==='item'&&qty!==null&&(!Number.isInteger(qty)||qty<0||qty>999))return;const y={...x,id:x?.id||uid(),kind:type,label,owner:fd.get('owner'),edited:true,...(type==='item'?{qty,unit:fd.get('unit'),cat:fd.get('cat'),pouch:x?.pouch||'Niet toegewezen',bag:x?.bag||'Niet toegewezen'}:{phase:fd.get('phase')})};if(x)m.items[index]=y;else m.items.push(y);rmModuleSave(m);change();render();rmModuleEdit(m)})}
@@ -294,7 +301,7 @@ function rmPackBulk(t,kind,name,single=false){
   if(drafts.some(x=>x.label.length>100)||drafts.length>500||kind==='occasion'&&(rmSelected(t).find(x=>x.id===name)?.items.length||0)+drafts.length>500){toast('Controleer de lengte en het aantal');return}
   let count=0;for(const x of drafts){const next={...fields,...clone(x),...(kind!=='occasion'?{[kind]:fields[kind]}:{}),label:x.label,kind:'item',id:uid(),manual:true,done:false,retired:false,override:true,reason:'Handmatig toegevoegd'};if(!['Niet toegewezen',...t.pouchNames].includes(next.pouch))next.pouch='Niet toegewezen';if(!['Niet toegewezen',...t.bags].includes(next.bag))next.bag='Niet toegewezen';if(kind==='bag'&&t.pouchBags[next.pouch]&&t.pouchBags[next.pouch]!==next.bag)next.pouch='Niet toegewezen';if(kind==='occasion'){const s=rmSelected(t).find(y=>y.id===name);const found=s.items.find(y=>rmExact(y,next));const template=found||rmItem(next.label,next.owner,next.cat);if(!found)s.items.push(template);next.occasionItemId=template.id}
     const existing=t.records.find(r=>!r.retired&&r.kind==='item'&&rmExact(r,next));if(existing){if(kind==='occasion')existing.occasionItemId=next.occasionItemId;continue}t.records.push(next);count++}
-  change();closeModal();packOpen.add(kind+':'+(kind==='occasion'?(rmSelected(t).find(x=>x.id===name)?.groupName+' · '+title):name));render();toast(count+' toegevoegd; bestaande identieke Items behouden')
+  change();closeModal();packOpen.add(kind+':'+name);render();toast(count+' toegevoegd; bestaande identieke Items behouden')
  })
 }
 function rmPackMove(t,r,kind,name){
@@ -365,7 +372,7 @@ function rfCatalog(base){
 function rfInferred(t){const set=rmInferred(t);set.delete('occasion:7:5');if(!t.partner)set.delete('occasion:0:1');if(t.dog!=='mee')set.delete('occasion:0:6');return set}
 function rfViewSelected(t){
  const list=rmSelected(t).slice(),ids=new Set(list.map(s=>s.id)),blocked=new Set(t.flow?.blocked||[]);
- for(const id of rfInferred(t)){if(ids.has(id)||blocked.has(id))continue;const {g,s}=rmSub(id);if(g?.active&&!g.deleted&&s?.active&&!s.deleted){list.push(rmSnapshot(g,s));ids.add(id)}}
+ for(const id of rfInferred(t)){if(ids.has(id)||blocked.has(id))continue;const {g,s}=rmSub(id);if(g?.active&&!g.deleted&&s?.active&&!s.deleted){list.push(rm215Snapshot(t,g,s));ids.add(id)}}
  return list;
 }
 function rfAnswerDefaults(t){
@@ -379,7 +386,7 @@ function rfImportInferred(t){
  const f=rfState(t),next=rfInferred(t),allowed=[...next].filter(id=>!f.blocked.includes(id));
  t.occasionSnapshots=rmSelected(t).filter(s=>!f.inferred.includes(s.id)||allowed.includes(s.id)||f.explicit.includes(s.id));
  const existing=new Set(rmSelected(t).map(s=>s.id));
- for(const id of allowed){if(existing.has(id))continue;const {g,s}=rmSub(id);if(g?.active&&!g.deleted&&s?.active&&!s.deleted){t.occasionSnapshots.push(rmSnapshot(g,s));existing.add(id)}}
+ for(const id of allowed){if(existing.has(id))continue;const {g,s}=rmSub(id);if(g?.active&&!g.deleted&&s?.active&&!s.deleted){t.occasionSnapshots.push(rm215Snapshot(t,g,s));existing.add(id)}}
  f.inferred=allowed;
 }
 function rfToggleChoice(t,id,on){
@@ -415,7 +422,7 @@ function rfSetDog(t,value){
  f.explicit=f.explicit.filter(x=>x!==id); f.blocked=f.blocked.filter(x=>x!==id);
  if(value==='mee'){
   const {g,s}=rmSub(id);
-  if(!rmSelected(t).some(x=>x.id===id)&&g?.active&&!g.deleted&&s?.active&&!s.deleted)t.occasionSnapshots=[...rmSelected(t),rmSnapshot(g,s)];
+  if(!rmSelected(t).some(x=>x.id===id)&&g?.active&&!g.deleted&&s?.active&&!s.deleted)t.occasionSnapshots=[...rmSelected(t),rm215Snapshot(t,g,s)];
   if(rmSelected(t).some(x=>x.id===id))f.explicit.push(id);
  }else{
   t.occasionSnapshots=rmSelected(t).filter(s=>s.id!==id);
@@ -541,11 +548,11 @@ function rfSources(t,persist=false){
 }
 function rfEnabled(t,s){return !(s.kind==='task'?t.flow?.taskOff:t.flow?.packOff)?.includes(s.id)}
 function rfMatches(a,b){if(a.kind!==b.kind)return false;if(a.kind==='item')return rmExact(a,b);return rmNorm(a.label)===rmNorm(b.label)&&(a.owner||'Ikzelf')===(b.owner||'Ikzelf')&&(a.phase||phases[0])===(b.phase||phases[0])}
-function rfOriginKey(p){return 'flow:'+p.kind+':'+JSON.stringify([rmNorm(p.label),p.owner||'Ikzelf',p.kind==='task'?p.phase||phases[0]:p.unit||''])}
+function rfOriginKey(p){return 'flow:'+p.kind+':'+JSON.stringify([rmNorm(p.label),p.owner||'Ikzelf',p.kind==='task'?p.phase||phases[0]:p.unit||'',...(p.kind==='item'&&(p.separateId||p.catalogDistinct)?[p.separateId||'',p.catalogDistinct?rmCatalogId(p):'']:[])])}
 function rfSync(t){
  if(!t.flow)return;
  const f=rfState(t);rfImportInferred(t);
- const {direct,pack,tasks}=rfSources(t,true),active=[...direct.filter(s=>rfEnabled(t,s)),...(f.packReady?pack.filter(s=>rfEnabled(t,s)):[]),...(f.taskReady?tasks.filter(s=>rfEnabled(t,s)):[])];
+ const {direct,pack,tasks}=rfSources(t,true),active=[...direct.filter(s=>rfEnabled(t,s)),...pack.filter(s=>rfEnabled(t,s)&&(f.packReady||(f.singleModules||[]).includes(s.id))),...tasks.filter(s=>rfEnabled(t,s)&&(f.taskReady||(f.singleModules||[]).includes(s.id)))];
  const req=[];
  for(const s of active)for(const p of s.items){
   if(!p?.label||!['item','task'].includes(p.kind))continue;
@@ -557,30 +564,31 @@ function rfSync(t){
  for(const r of t.records)if(r.flowSources)r.flowSources=[];
  for(const r of req){
   const p=r.p,ids=[...r.ids],names=[...r.names];
-  const byKey=t.records.find(x=>r.keys.has(x.key)&&rfMatches(x,p));
-  const prior=t.records.filter(x=>rfMatches(x,p)||x.flowIdentity&&x.flowIdentity===rfOriginKey(p));
-  const existing=byKey||prior.find(x=>!x.retired)||prior.find(x=>x.flowCreated&&x.flowAutoRetired)||prior[0];
+  const byKey=t.records.find(x=>r.keys.has(x.key)&&x.kind===p.kind&&(x.owner||'Ikzelf')===(p.owner||'Ikzelf')&&(x.separateId||'')===(p.separateId||'')&&(x.kind!=='item'||!x.unit||!p.unit||x.unit===p.unit));
+  const prior=t.records.filter(x=>rfMatches(x,p)||x.flowIdentity&&x.flowIdentity===rfOriginKey(p)&&(x.separateId||'')===(p.separateId||''));
+  const existing=byKey||prior.find(x=>!x.retired&&x.occasionLinks?.some(id=>ids.includes('occ:'+id)))||prior.find(x=>!x.retired)||prior.find(x=>x.flowCreated&&x.flowAutoRetired)||prior[0];
   if(existing){
    if(t.suppressed.includes(existing.key)||existing.retired&&!existing.flowAutoRetired)continue;
    existing.flowSources=[...new Set([...(existing.flowSources||[]),...ids])];
+   if(existing.kind==='item'&&Array.isArray(existing.occasionLinks))existing.occasionLinks=[...new Set([...existing.occasionLinks,...ids.filter(id=>id.startsWith('occ:')).map(id=>id.slice(4))])];
    if(existing.flowCreated&&existing.flowAutoRetired){existing.retired=false;existing.flowAutoRetired=false}
-   if(existing.flowCreated&&!existing.edited){existing.reason='Reiskeuze · '+names.join(' · ');if(existing.kind==='item'&&!existing.override){const qty=p.qty??null,unit=p.unit||'';if(existing.done&&(qty!==existing.qty&&(qty===null||Number(qty)>Number(existing.qty))||unit!==existing.unit))existing.done=false;existing.qty=qty;existing.unit=unit}}
-   if(existing.kind==='item'&&!existing.occasionItemId&&p.id?.startsWith('item:'))existing.occasionItemId=p.id;
+   if(existing.flowCreated&&!existing.edited){existing.reason='Reiskeuze · '+names.join(' · ');if(!existing.override)existing.label=p.label;if(existing.kind==='item'&&!existing.override){const qty=p.qty??null,unit=p.unit||'';if(existing.done&&(qty!==existing.qty&&(qty===null||Number(qty)>Number(existing.qty))||unit!==existing.unit))existing.done=false;existing.qty=qty;existing.unit=unit}}
+   if(existing.kind==='item'&&p.id?.startsWith('item:')){if(!existing.occasionItemId)existing.occasionItemId=p.id;if(p.catalogDistinct)existing.catalogDistinct=true;if(p.separateId)existing.separateId=p.separateId;}
    continue
   }
   const key=[...r.keys][0]||rfOriginKey(p);
   if(t.suppressed.includes(key)||[...r.keys].some(k=>t.suppressed.includes(k))||t.records.some(x=>x.key===key))continue;
   const d={...p,key,id:uid(),kind:p.kind,owner:p.owner||'Ikzelf',reason:'Reiskeuze · '+names.join(' · '),done:false,retired:false,manual:false,manualSelected:true,override:false,flowCreated:true,flowAutoRetired:false,flowIdentity:rfOriginKey(p),flowSources:ids};
-  if(p.kind==='item'){d.cat=categories.includes(p.cat)?p.cat:'Overig';d.qty=p.qty??null;d.unit=p.unit||'';d.pouch=t.pouchNames.includes(p.pouch)?p.pouch:'Niet toegewezen';d.bag=t.bags.includes(p.bag)?p.bag:'Niet toegewezen';if(p.id?.startsWith('item:'))d.occasionItemId=p.id}
+  if(p.kind==='item'){d.cat=categories.includes(p.cat)?p.cat:'Overig';d.qty=p.qty??null;d.unit=p.unit||'';d.pouch=t.pouchNames.includes(p.pouch)?p.pouch:'Niet toegewezen';d.bag=t.bags.includes(p.bag)?p.bag:'Niet toegewezen';if(p.id?.startsWith('item:'))d.occasionItemId=p.id;if(p.catalogDistinct)d.catalogItemId=rmCatalogId(p)}
   else {d.phase=phases.includes(p.phase)?p.phase:phases[0];if(d.parentKey&&!req.some(x=>x.keys.has(d.parentKey))&&!t.records.some(x=>x.key===d.parentKey&&!x.retired))delete d.parentKey}
   t.records.push(d)
  }
- for(const r of t.records)if(r.flowCreated&&!r.retired&&(!r.flowSources||!r.flowSources.length)&&!r.edited&&!r.override&&!r.manual&&!r.flowQuestionKept&&!(r.kind==='task'&&(t.docs.some(d=>hasDocLink(d,'task:'+r.id))||t.notes.some(n=>n.link==='task:'+r.id)||t.records.some(c=>!c.retired&&c.parentKey&&(c.parentKey===r.key||c.parentKey===r.id)&&!c.flowCreated)))){r.retired=true;r.flowAutoRetired=true}
+ for(const r of t.records)if(r.flowCreated&&!r.retired&&(!r.flowSources||!r.flowSources.length)&&!r.edited&&!r.override&&!r.manual&&!r.flowQuestionKept&&!(r.checklist?.length)&&!(r.kind==='task'&&(t.docs.some(d=>hasDocLink(d,'task:'+r.id))||t.notes.some(n=>n.link==='task:'+r.id)||t.records.some(c=>!c.retired&&c.parentKey&&(c.parentKey===r.key||c.parentKey===r.id)&&!c.flowCreated)))){r.retired=true;r.flowAutoRetired=true}
  t.dirty=true;
 }
 function rfEnter(t,id){if(id==='pack'&&!packOpen.size){const first=categories.find(c=>t.records.some(r=>r.kind==='item'&&!r.retired&&r.cat===c));if(first&&group==='cat')packOpen.add('cat:'+first)}if(!['travel','modules','review-modules','tasks'].includes(id))return;const f=rfState(t);if(id==='modules')f.packReady=true;if(id==='review-modules'){f.packReady=true;f.taskReady=true}if(id==='tasks')f.taskReady=true;rfSync(t);state.updated=true}
 function rfSetModule(t,id,kind,on){const f=rfState(t),key=kind==='task'?'taskOff':'packOff';if(kind==='task')f.taskReady=true;else f.packReady=true;f[key]=f[key].filter(x=>x!==id);if(!on){f[key].push(id);for(const r of t.records)if(r.flowQuestionKept&&r.flowSources?.includes(id))delete r.flowQuestionKept}rfSync(t)}
-function rfRefreshCatalog(t){const f=rfState(t);t.occasionSnapshots=rmSelected(t).map(s=>{const {g,s:current}=rmSub(s.id);return g?.active&&!g.deleted&&current?.active&&!current.deleted?rmSnapshot(g,current):s});f.taskSnapshots=rfTaskCatalog().filter(m=>f.taskSnapshots.some(x=>x.id===m.id)).map(clone);rfSync(t)}
+function rfRefreshCatalog(t){const f=rfState(t);t.occasionSnapshots=rmSelected(t).map(s=>{const {g,s:current}=rmSub(s.id);return g?.active&&!g.deleted&&current?.active&&!current.deleted?rm215Snapshot(t,g,current):s});f.taskSnapshots=rfTaskCatalog().filter(m=>f.taskSnapshots.some(x=>x.id===m.id)).map(clone);rfSync(t)}
 // Screen layout: one aligned, readable question flow; catalog management remains separate.
 function rfBar(t){if(!['overview','context','travel','modules','review-modules','tasks','pack','manage','planning'].includes(page))return '';const current=page==='planning'?'travel':page;return '<nav class="rf-process" aria-label="Reisvoorbereiding"><div class="rf-steps">'+[['context','Reisgegevens','Reis'],['travel','Vervoer & verblijf','Vervoer'],['modules','Reiskeuzes','Keuzes'],['review-modules','Voorgestelde modules','Modules']].map(([id,name,short],i)=>'<button type="button" class="rf-step '+(current===id?'active':'')+'" data-nav="'+id+'" aria-label="'+esc(name)+'" '+(current===id?'aria-current="step"':'')+'><span class="rf-stepno">'+(i+1)+'</span><span class="rf-step-long">'+esc(name)+'</span><span class="rf-step-short" aria-hidden="true">'+esc(short)+'</span></button>').join('')+'</div><div class="rf-utilities">'+btn('Paklijst · '+counts(t,'item').total,'pack','rf-link '+(page==='pack'?'rf-current':''),'aria-label="Paklijst, '+counts(t,'item').total+' Items" '+(page==='pack'?'aria-current="page"':''))+btn('Beheer','manage','rf-link '+(page==='manage'?'rf-current':''),page==='manage'?'aria-current="page"':'')+'</div></nav>'}
 function rfHeader(title,description='',actions=''){return '<div class="rf-pagehead"><div><div class="rf-title"><h1>'+esc(title)+'</h1>'+(description?helpButton(title,description):'')+'</div></div>'+(actions?'<div class="rf-pageactions">'+actions+'</div>':'')+'</div>'}
@@ -724,8 +732,8 @@ function rfReveal(shell,on){
  shell.classList.toggle('rf-revealed',on);const act=shell.querySelector('.rf-swipe-actions');if(act){act.inert=!on;act.setAttribute('aria-hidden',String(!on))}
  shell.querySelector('[data-action="flow-pack-actions"]')?.setAttribute('aria-expanded',String(on))
 }
-function rfPackRow(t,r){
- const id=esc(r.id),meta=packItemMeta(t,r),label=esc(r.label),actions=btn('Bewerk','edit-record','rf-swipe-action','data-id="'+id+'"')+(!r.retired?btn('Verplaats','pack-move','rf-swipe-action','data-id="'+id+'"')+btn('Verwijder','pack-remove','rf-swipe-action rf-remove','data-id="'+id+'"'):'');
+function rfPackRow(t,r,linkedIds){
+ const id=esc(r.id),meta=packItemMeta(t,r,linkedIds),label=esc(r.label),actions=btn('Bewerk','edit-record','rf-swipe-action','data-id="'+id+'"')+(!r.retired?btn('Verplaats','pack-move','rf-swipe-action','data-id="'+id+'"')+btn('Verwijder','pack-remove','rf-swipe-action rf-remove','data-id="'+id+'"'):'');
  return '<div class="rf-swipe-shell"><div class="rf-swipe-actions" inert aria-hidden="true">'+actions+'</div><div class="compact-row rf-packrow '+(r.done?'done':'')+'" draggable="true" data-drag-item="'+id+'" data-swipe-item="'+id+'"><label class="rf-checkhit"><input class="check" type="checkbox" data-check="'+id+'" aria-label="'+label+'" '+(r.done?'checked':'')+' '+(r.retired?'disabled':'')+'></label><button type="button" class="rf-itemname" data-action="edit-record" data-id="'+id+'"><strong class="row-title">'+label+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</button><span class="quantity-label">'+esc(r.qty??'–')+(r.unit?' '+esc(r.unit==='stuk'&&r.qty!==1?'stuks':r.unit):'')+'</span><button type="button" class="rf-more" data-action="flow-pack-actions" aria-label="Acties voor '+label+'" aria-expanded="false">···</button></div></div>'
 }
 let rfGesture=null,rfIgnoreClickUntil=0,rfIgnoreClickId="";
@@ -878,7 +886,7 @@ function existingDocButton(key){return key==='trip'?'':btn('Bestaand document ko
 function attachmentCount(t,key){const ds=t.docs.filter(d=>hasDocLink(d,key)).length,ns=t.notes.filter(n=>n.link===key).length;return [ds?ds+' document'+(ds===1?'':'en'):'',ns?ns+' notitie'+(ns===1?'':'s'):''].filter(Boolean).join(' · ')}
 
 function documentTile(t,d,note=false,showContext=true){
- const type=note?'Notitie':d.type||'Bestand',ico=note?'note':d.type==='Verwijzing'?'link':/PNG|JPEG|JPG|image/i.test(type)?'image':'file';
+ const type=d.purpose|| (note?(d.webKind?rm215LinkLabel(d.webKind):'Notitie'):d.type||'Bestand'),ico=note?(d.webKind?'link':'note'):d.type==='Verwijzing'?'link':/PNG|JPEG|JPG|image/i.test(type)?'image':'file';
  const context=showContext?linkName(t,d):'',meta=[context,d.owner?ownerName(t,d.owner):''].filter(Boolean).join(' · ');
  const full=[d.title,type,meta,d.fileName&&d.fileName!==d.title?d.fileName:''].filter(Boolean).join(' · ');
  return '<button type="button" class="document-tile '+(note?'note-tile':'file-tile')+'" data-action="'+(note?'view-note':'view-doc')+'" data-id="'+esc(d.id)+'" title="'+esc(full)+'" aria-label="'+esc(full)+'">'+iconTile(ico)+'<span class="document-copy"><span class="doc-type">'+esc(type)+'</span><strong>'+esc(d.title)+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</span>'+icon('chevron')+'</button>';
@@ -1030,28 +1038,14 @@ function mobileFold(t,key,title,meta,body,cls='',defaultOpen=false){
  const symbol=cls==='filter-fold'?'filter':cls==='attachment-add'||cls==='mobile-add-menu'?'plus':cls==='doc-group'?(title==='Notities'?'note':categoryIcon(title)):cls.startsWith('compact-options')?'more':cls==='home-fold'?(key==='overview:tasks'||key.startsWith('today:tasks:')?'check':key==='quick-docs'?'folder':'route'):'';
  return '<details class="mobile-fold '+cls+((cls==='doc-group'||cls==='mobile-phase')?' group-tone '+groupTone(title,cls==='mobile-phase'?'phase':'category'):'')+'" '+mobileFoldAttrs(t,key,defaultOpen)+'><summary>'+(symbol?iconTile(symbol):'')+'<span class="fold-copy"><strong>'+esc(title)+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="fold-body">'+body+'</div></details>';
 }
-function eventCard(t,e){
- const time=e.time||(e.kind==='activity'&&e.date?'Vrije volgorde':'Tijd onbekend'),edit=e.kind==='leg'?'edit-leg':e.kind==='stay'?'edit-stay':'edit-activity';
- const details=[e.detail,e.route,e.carrier,e.distance!=null?'Afstand: '+e.distance+' km (ingevoerd)':'',e.nights!=null?e.nights+' nachten':'',e.durationMinutes!=null&&e.durationMinutes!==''?'Reistijd '+durationLabel(e.durationMinutes):'',e.status].filter(Boolean).join(' · ');
- const peers=e.kind==='activity'&&e.date&&!e.time&&!t.dayPlans?.[e.date]?flexibleActivities(t,e.date):[];
- const controls=peers.length>1?arrows('move-activity',e.id,peers.findIndex(x=>x.id===e.id),peers.length):'';
- const hotel=e.kind==='stay'&&e.stage==='checkin'&&e.checkinFrom?'<p><strong>Inchecken mogelijk vanaf:</strong> '+esc(e.checkinFrom)+'</p>':e.kind==='stay'&&e.stage==='checkout'&&e.checkoutBy?'<p><strong>Uitchecken uiterlijk:</strong> '+esc(e.checkoutBy)+'</p>':'';
- const actions='<div class="row-actions">'+controls+btn('Bewerk',edit,'link-button','data-id="'+esc(e.id)+'"')+'</div>';
- const detailContent='<small>'+esc(details)+'</small>'+(e.kind==='leg'&&(e.fromAddress||e.toAddress)?'<p>Vertrekadres: '+esc(e.fromAddress||'Niet ingevuld')+'<br>Aankomstadres: '+esc(e.toAddress||'Niet ingevuld')+'</p>':'')+(e.address?'<p>'+esc(e.address)+'</p>':'')+hotel+bookingContact(e)+(e.ref?'<p><strong>Boekingsreferentie:</strong> '+esc(e.ref)+'</p>':'')+(e.info?'<p class="info-text">'+esc(e.info)+'</p>':'')+(eventLocation(e)?'<div class="map-actions">'+externalMap(mapParking(eventLocation(e)),'Zoek parkeerplek in Maps')+'</div>':'') +linkedInfoInline(t,e.key);
- const timeLabel=esc(time)+(e.endTime?' – '+esc(e.endTime):'');
- {
-   const meta=[e.detail,e.status,attachmentCount(t,e.key)].filter(Boolean).join(' · ');
-   const key='event:'+eventIdentity(e)+':'+e.date;
-   return '<details class="mobile-fold mobile-event" '+mobileFoldAttrs(t,key)+'><summary><span class="event-time">'+timeLabel+'</span><span class="fold-copy event-copy"><span class="event-name">'+iconTile(typeIcon(e.detail,e.kind))+'<strong>'+esc(e.title)+'</strong></span>'+(meta?'<small>'+esc(meta)+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="fold-body journey-body">'+actions+detailContent.replace('<small>'+esc(details)+'</small>',[e.route,e.carrier,e.distance!=null?'Afstand: '+e.distance+' km (ingevoerd)':'',e.nights!=null?e.nights+' nachten':'',e.durationMinutes!=null&&e.durationMinutes!==''?'Reistijd '+durationLabel(e.durationMinutes):''].filter(Boolean).length?'<small>'+esc([e.route,e.carrier,e.distance!=null?'Afstand: '+e.distance+' km (ingevoerd)':'',e.nights!=null?e.nights+' nachten':'',e.durationMinutes!=null&&e.durationMinutes!==''?'Reistijd '+durationLabel(e.durationMinutes):''].filter(Boolean).join(' · '))+'</small>':'')+'</div></details>';
- }
-}
+function eventCard(t,e){return rm215EventCard(t,e)}
 // A saved ordering is separate from bookings. Calculations are local estimates, never booking edits.
 function clockMinutes(v){return /^([01]\d|2[0-3]):[0-5]\d$/.test(v||'')?Number(v.slice(0,2))*60+Number(v.slice(3)):null}
 function minuteClock(n){return Number.isInteger(n)&&n>=0&&n<1440?String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0'):''}
 function planDuration(v){return v!==''&&v!=null&&Number.isInteger(Number(v))&&Number(v)>=0?Number(v):null}
 function dayPlanItems(t,d,plan){
  const es=itineraryEvents(t).filter(e=>e.date===d),rs=t.routeSegments.filter(r=>r.date===d);
- const entries=es.map(e=>{const a=e.kind==='activity'?t.activities.find(a=>a.id===e.id):null,flex=!!a&&a.status!=='Bevestigd'&&(a.timeMode==='flex'||(!a.timeMode&&!e.time));const start=clockMinutes(e.time),end=clockMinutes(e.endTime);return {id:eventIdentity(e),e,flex,anchor:!flex?start:null,duration:flex?(planDuration(a.durationMinutes)??(start!==null&&end!==null&&end>=start?end-start:null)):null,title:e.title}});
+ const entries=es.map(e=>{const a=e.kind==='activity'?t.activities.find(a=>a.id===e.id):null,flex=!!a&&(a.timeMode==='flex'&&!(a.status==='Bevestigd'&&e.time)||(!e.time&&a.timeMode!=='fixed'));const start=clockMinutes(e.time),end=clockMinutes(e.endTime);return {id:eventIdentity(e),e,flex,anchor:!flex?start:null,duration:flex?(planDuration(a.durationMinutes)??(start!==null&&end!==null&&end>=start?end-start:null)):null,title:e.title}});
  for(const r of rs){const row={id:'route:'+r.id,r,flex:true,title:(r.from||'Vertrek onbekend')+' – '+(r.to||'Aankomst onbekend'),duration:planDuration(r.minutes)===null?null:planDuration(r.minutes)+(planDuration(r.buffer)??0)};
  const i=entries.findIndex(x=>x.id===r.toEvent);entries.splice(i>=0&&entries[i-1]?.id===r.fromEvent?i:entries.length,0,row)}
  const ids=Array.isArray(plan?.order)?plan.order:[],by=new Map(entries.map(x=>[x.id,x]));
@@ -1108,25 +1102,10 @@ function plannedDay(t,d){
  return '<div class="planned-day">'+rows.map(x=>x.r?'<details class="plan-route mobile-fold" '+mobileFoldAttrs(t,'saved-route:'+d+':'+x.r.id)+'><summary>'+iconTile(typeIcon(x.r.mode))+'<span class="fold-copy"><strong>'+esc(x.title)+'</strong><small>'+esc(planRowLabel(x))+'</small>'+(x.warning?'<small class="route-alert">'+esc(x.warning)+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="fold-body route-controls">'+btn('Bewerk','edit-route','subtle','data-id="'+esc(x.r.id)+'"')+externalMap(mapDirections(x.r.from,x.r.to,x.r.mode),'Maps')+'</div></details>':'<div class="planned-event">'+(x.flex?'<div class="planned-time"><small>'+esc(x.begin===null?'Tijd niet vastgesteld':x.latest?'Uiterlijk geschat op basis van ingevoerde duur':'Geschat op basis van ingevoerde duur')+'</small>'+(x.warning?'<small class="route-alert">'+esc(x.warning)+'</small>':'')+'</div>':x.warning?'<small class="route-alert">'+esc(x.warning)+'</small>':'')+eventCard(t,x.flex?{...x.e,time:minuteClock(x.begin),endTime:minuteClock(x.end),timeMode:'flex'}:x.e)+'</div>').join('')+'</div>'
 }
 function archiveDayEvents(t){const base=itineraryEvents(t),dates=itineraryDates(t,base).dates;return [...dates.flatMap(d=>t.dayPlans?.[d]?calculateDay(t,d,t.dayPlans[d]).map((x,i)=>({...x.e,date:d,time:minuteClock(x.begin),endTime:minuteClock(x.end),title:x.title,detail:x.r?x.r.mode:x.e.detail,stage:x.r?'route':x.e.stage,fromAddress:x.r?.from||x.e?.fromAddress,toAddress:x.r?.to||x.e?.toAddress,durationMinutes:x.r?x.r.minutes:x.e?.durationMinutes,planOrder:i+1,timeStatus:x.flex?(x.begin===null?'Niet vastgesteld':x.latest?'Uiterlijk geschat':'Geschat'):'Vast',warning:x.warning})):base.filter(e=>e.date===d)),...base.filter(e=>!e.date)]}
-function dayCard(t,d,events,open=true){
- const rows=events.filter(e=>e.date===d),used=new Set();
- const staying=t.stays.filter(s=>s.start&&s.end&&s.start<d&&s.end>d);
- const inTransit=t.legs.filter(l=>l.start&&l.end&&l.start<d&&l.end>d);
- const compact=isCompactMobile();
- const attrs=mobileFoldAttrs(t,'day:'+d,page==='today'&&open);
- const context=(x,kind,title,address)=>{
-   const key=kind+':'+x.id;
-   const body=(address?'<p>'+esc(address)+'</p>':'')+linkedInfoInline(t,key);
-   return mobileFold(t,'context:'+d+':'+key,title,'',body,'mobile-context');
- };
- const addButtons=btn('+ Tussenstap / activiteit','day-add-activity','subtle','data-date="'+esc(d)+'"')+btn('+ Parkeerplek','day-add-parking','subtle','data-date="'+esc(d)+'"')+btn('+ Reistijd / route','day-add-route','subtle','data-date="'+esc(d)+'"')+btn('+ Vervoer','day-add-leg','subtle','data-date="'+esc(d)+'"')+btn('+ Verblijf','day-add-stay','subtle','data-date="'+esc(d)+'"');
- const desktopSummary=[...new Set(rows.map(e=>e.detail))].slice(0,3).join(' · ');
- const preview=[...new Set([...rows.map(e=>e.title.replace(/^(Vertrek|Aankomst|Aankomst \/ inchecken|Uitchecken) · /,'')),...staying.map(s=>s.name||s.type),...inTransit.map(l=>l.name||l.type)].filter(Boolean))];
- const inDay=preview.slice(0,2).join(' · ')+(preview.length>2?' · +'+(preview.length-2):'');
- return '<details class="card day-card itinerary-day" '+attrs+'><summary><div><strong>'+esc(formatDate(d))+'</strong><small>'+(rows.length+t.routeSegments.filter(x=>x.date===d).length)+' '+(rows.length+t.routeSegments.filter(x=>x.date===d).length===1?'gepland moment':'geplande momenten')+'</small>'+(compact&&inDay?'<small class="mobile-day-meta">'+esc(inDay)+'</small>':'')+'</div><span class="day-summary">'+esc(desktopSummary)+'</span></summary><div class="day-content">'+staying.map(s=>context(s,'stay','Verblijf: '+(s.name||s.type),s.address||s.place||'')).join('')+inTransit.map(l=>context(l,'leg','Onderweg: '+(l.name||l.type),'')).join('')+'<div class="day-tools">'+btn('Dag indelen · volgorde & tijden','day-plan','subtle','data-date="'+esc(d)+'"')+'</div>'+(t.dayPlans?.[d]?plannedDay(t,d):renderJourneyRows(t,rows.filter(e=>e.time),d,used)+(rows.some(e=>e.kind!=='activity'&&!e.time)?'<div class="flexible-heading"><strong>Tijd nog onbekend</strong></div>'+rows.filter(e=>e.kind!=='activity'&&!e.time).map(e=>eventCard(t,e)).join(''):'')+(rows.some(e=>e.kind==='activity'&&!e.time)?'<div class="flexible-heading"><strong>Vrij te plannen activiteiten</strong><small>Gebruik omhoog en omlaag om de bezoekvolgorde te wijzigen. Met een begintijd staat een activiteit op de tijdlijn.</small></div>'+flexibleMapLinks(rows)+renderJourneyRows(t,rows.filter(e=>e.kind==='activity'&&!e.time),d,used):'')+orphanRoutes(t,d,used))+(!rows.length&&!staying.length&&!inTransit.length?'<p class="empty">Nog geen geplande momenten.</p>':'')+mobileFold(t,'add:'+d,'Iets toevoegen','','<div class="day-add">'+addButtons+'</div>','mobile-add-menu')+'</div></details>';
-}
+function dayCard(t,d,events,open=true){return rm215DayCard(t,d,events,open)}
+
 function selectedDay(t){
- const now=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Amsterdam'});
+ const now=new Date().toLocaleDateString('sv-SE');
  return dayView||(t.start&&t.end&&now>=t.start&&now<=t.end?now:t.start||now);
 }
 function adjacentDay(date,delta){
@@ -1137,11 +1116,8 @@ function adjacentDay(date,delta){
  const next=d.toISOString().slice(0,10);
  return /^\d{4}-\d{2}-\d{2}$/.test(next)&&!next.startsWith('0000')?next:'';
 }
-function today(t){
- const selected=selectedDay(t),due=sortedTasks(t).filter(r=>r.kind==='task'&&!r.retired&&r.due===selected);
- const changeDay=(delta,label)=>'<button type="button" class="subtle day-step" data-action="day-step" data-delta="'+delta+'" aria-label="'+label+'" title="'+label+'" '+(adjacentDay(selected,delta)?'':'disabled')+'><span aria-hidden="true" class="'+(delta<0?'back-chevron':'')+'">'+icon('chevron')+'</span></button>';
- return header('Vandaag','Kies een reisdag. Buiten de reisperiode opent de eerste reisdag. Met de pijlen bekijk je de vorige of volgende kalenderdag.',btn('Reisprogramma','dossier','subtle'))+'<div class="date-strip">'+changeDay(-1,'Vorige dag')+'<label for="day-view"><span>Reisdag</span><input id="day-view" type="date" value="'+esc(selected)+'" aria-label="Reisdag"></label>'+changeDay(1,'Volgende dag')+'</div>'+dayCard(t,selected,itineraryEvents(t))+quickDocs(t)+(due.length?mobileFold(t,'today:tasks:'+selected,'Op deze dag te regelen',due.filter(r=>!r.done).length+' open · '+due.length+' taken',due.map(r=>mobileTaskRow(t,r,false,0,true)).join(''),'home-fold'):'');
-}
+function today(t){return rm215Today(t)}
+
 function context(t){
  return header('Reisgegevens','Leg de reisgegevens vast. Kies en wijzig de onderdelen in Modules.')+
  '<div class="grid grid-2"><section class="card"><h2>Bestemming en reisperiode</h2><div class="form-grid section-gap">'+field('name','Reisnaam',t.name)+field('dest','Bestemming / landen (komma tussen landen)',t.dest)+countryPanel(t)+field('start','Vertrekdatum',t.start,'date')+field('end','Terugdatum',t.end,'date')+profileSelect(t)+'</div>'+((t.start&&t.end&&t.end<t.start)?'<p class="warning-box">Terugdatum ligt vóór vertrek.</p>':'')+'</section><section class="card"><div class="section-caption"><h2>Reisgezelschap</h2>'+helpButton('Reisgezelschap','Persoonlijke kleding kan de partner zelf verzorgen. Gedeelde documenten en Items zijn apart herkenbaar. Kies per extra reisgenoot of de app kleding en reisdocumenten voorstelt.')+'</div><div class="form-grid section-gap">'+field('selfName','Mijn naam (demo)',t.selfName)+field('partnerName','Naam reispartner (demo)',t.partnerName)+'</div><div class="fieldset section-gap">'+checkbox('partner','Partner reist mee',t.partner)+'</div>'+peoplePanel(t)+'</section></div>'+
@@ -1159,7 +1135,7 @@ function planning(t){
   const meta=leg?[x.type,x.from||x.to?[x.from||'?',x.to||'?'].join(' – '):'',formatDate(x.start)+' '+(x.time||'')+' – '+formatDate(x.end)+' '+(x.arrival||'')]:stay?[x.type,x.place,formatDate(x.start)+' – '+formatDate(x.end),(nights(x)??'–')+' nachten']:[formatDate(x.date),x.time,x.place,x.status];
   const count=attachmentCount(t,key);
   const controls=btn('Bewerk','edit-'+kind,'subtle','data-id="'+esc(id)+'"')+(kind==='activity'?'':(len>1?'<span class="reorder-controls">'+arrows('move-'+kind,id,i,len)+'</span><small>Verplaats in lijst, niet de datum.</small>':''));
-  return '<details class="planning-entry" '+mobileFoldAttrs(t,'planning:'+key)+'><summary>'+iconTile(typeIcon(x.type,kind))+'<span class="fold-copy"><strong>'+esc(title)+'</strong><small>'+esc(meta.filter(Boolean).join(' · '))+'</small>'+(count?'<small class="attachment-summary">'+esc(count)+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="planning-entry-body"><div class="planning-actions">'+controls+'</div>'+bookingContact(x)+linkDocs(t,key)+'</div></details>';
+  return '<details class="planning-entry" '+mobileFoldAttrs(t,'planning:'+key)+'><summary>'+iconTile(typeIcon(x.type,kind))+'<span class="fold-copy"><strong>'+esc(title)+'</strong><small>'+esc(meta.filter(Boolean).join(' · '))+'</small>'+(count?'<small class="attachment-summary">'+esc(count)+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="planning-entry-body"><div class="planning-actions">'+controls+'</div>'+bookingContact(x)+rm215Actions(t,key,(x.address||x.place||x.toAddress||x.to||''),x.directPhone||x.bookingPhone)+linkDocs(t,key)+'</div></details>';
  };
  const panel=(name,action,label,kind,arr)=>'<section class="card planning-section"><div class="card-title"><h2>'+esc(name)+'</h2>'+btn(label,action,'subtle')+'</div>'+(arr.length?arr.map((x,i)=>row(kind,x,i,arr.length)).join(''):'<p class="small">Nog niets toegevoegd.</p>')+'</section>';
  return header('Planning','Open een onderdeel om het te bewerken of documenten te koppelen.',btn('Reisprogramma','dossier','button'))+'<div class="grid grid-2 planning-grid">'+panel('Vervoerstrajecten','new-leg','+ Traject','leg',t.legs)+panel('Accommodaties','new-stay','+ Verblijf','stay',t.stays)+'</div><div class="section-gap">'+panel('Activiteiten en evenementen','add-activity','+ Activiteit','activity',t.activities)+'</div>';
@@ -1167,8 +1143,8 @@ function planning(t){
 
 function planModal(kind,r,date=''){const t=trip(),is=kind==='stay',v=r||{},start=v.start||date||'',end=v.end||suggestedEnd(start,'',is), fields=modalSelect('type','Type',is?stayTypes:legTypes,v.type||(is?'Hotel':'Auto'))+modalField('name','Naam',v.name||'','text','required')+
  (is?modalField('place','Plaats',v.place||'')+modalField('address','Volledig adres',v.address||'')+modalSelect('linen','Beddengoed',['onbekend','ja','nee'],v.linen||'onbekend'):modalField('from','Vertrekplaats / luchthaven',v.from||'')+modalField('fromAddress','Vertrekadres / terminal',v.fromAddress||'')+modalField('to','Aankomstplaats / luchthaven',v.to||'')+modalField('toAddress','Aankomstadres / terminal',v.toAddress||'')+modalField('carrier','Vervoerder / vluchtnummer',v.carrier||'')+modalField('distance','Afstand (km, handmatig)',v.distance??'','number','min="0" step="any"')+modalField('durationMinutes','Reistijd in minuten (optioneel)',v.durationMinutes??'','number','min="0" step="1"')+'<div class="field full-row">'+btn('Bekijk route in Google Maps','maps-leg','subtle','type="button"')+'<small>Voor auto, taxi, lopen, fiets, trein of bus. Neem de schatting zelf over.</small></div>')+
- modalField('start',is?'Aankomstdatum':'Vertrekdatum',start,'date','data-plan-start="'+(is?'stay':'leg')+'"')+modalField('end',is?'Vertrekdatum':'Aankomstdatum',end,'date','min="'+esc(earliestEnd(start,is))+'" data-plan-end')+(is?modalField('checkinFrom','Inchecken mogelijk vanaf',v.checkinFrom||'','time')+modalField('checkin','Geplande aankomst / inchecken',v.checkin||'','time')+modalField('checkoutBy','Uitchecken uiterlijk',v.checkoutBy||'','time')+modalField('checkout','Geplande uitchecktijd',v.checkout||'','time'):modalField('time','Vertrektijd lokaal',v.time||'','time')+modalField('arrival','Aankomsttijd lokaal',v.arrival||'','time'))+modalSelect('status','Boekingsstatus',['Onbekend','Voorlopig','Bevestigd'],v.status||'Onbekend')+modalField('ref','Boekingsreferentie (niet vertrouwelijk)',v.ref||'')+bookingFields(v)+'<div class="field full-row"><label>Bijzonderheden / boekingsinformatie</label><textarea name="info" rows="3">'+esc(v.info||'')+'</textarea></div>'+planningAttachmentFields(t,r?kind+':'+r.id:'')+(r?btn('Verwijderen','remove-'+kind,'danger','type="button" data-id="'+esc(r.id)+'"'):'');
- pendingFiles=[];openModal(is?(r?'Verblijf aanpassen':'Verblijf toevoegen'):(r?'Traject aanpassen':'Traject toevoegen'),modalForm(fields),async fd=>{const x=Object.fromEntries(fd);if(x.start&&x.end&&(is?x.end<=x.start:x.end<x.start)){toast(is?'Vertrekdatum moet na aankomst liggen':'Aankomstdatum mag niet voor vertrek liggen');return}if(!is&&x.durationMinutes!=null&&x.durationMinutes!==''&&(!Number.isInteger(Number(x.durationMinutes))||Number(x.durationMinutes)<0)){toast('Vul een geldige reistijd in');return}if(!is&&x.distance!==''&&(!Number.isFinite(Number(x.distance))||Number(x.distance)<0)){toast('Vul een geldige afstand in');return}await savePlanningWithAttachments(t,kind,r,x)})
+ modalField('start',is?'Aankomstdatum':'Vertrekdatum',start,'date','data-plan-start="'+(is?'stay':'leg')+'"')+modalField('end',is?'Vertrekdatum':'Aankomstdatum',end,'date','min="'+esc(earliestEnd(start,is))+'" data-plan-end')+(is?modalField('checkinFrom','Inchecken mogelijk vanaf',v.checkinFrom||'','time')+modalField('checkin','Geplande aankomst / inchecken',v.checkin||'','time')+modalField('checkoutBy','Uitchecken uiterlijk',v.checkoutBy||'','time')+modalField('checkout','Geplande uitchecktijd',v.checkout||'','time'):modalField('time','Vertrektijd lokaal',v.time||'','time')+modalField('arrival','Aankomsttijd lokaal',v.arrival||'','time'))+modalSelect('status','Boekingsstatus',['Onbekend','Voorlopig','Bevestigd'],v.status||'Onbekend')+modalField('ref','Boekingsreferentie (niet vertrouwelijk)',v.ref||'')+bookingFields(v)+'<div class="field full-row"><label>Bijzonderheden / boekingsinformatie</label><textarea name="info" rows="3">'+esc(v.info||'')+'</textarea></div>'+'<details class="record-options full-row"><summary>Links en bijlagen</summary><div class="form-grid">'+modalField('routeLink','Google Maps-route',v.routeLink||'','url','maxlength="8192"')+modalField('website','Website',v.website||'','url','maxlength="8192"')+planningAttachmentFields(t,r?kind+':'+r.id:'')+'</div></details>'+(r?btn('Verwijderen','remove-'+kind,'danger','type="button" data-id="'+esc(r.id)+'"'):'');
+ pendingFiles=[];openModal(is?(r?'Verblijf aanpassen':'Verblijf toevoegen'):(r?'Traject aanpassen':'Traject toevoegen'),modalForm(fields),async fd=>{const x=Object.fromEntries(fd);if(x.routeLink&&!rm215MapsUrl(x.routeLink)||x.website&&!rm215SafeUrl(x.website)){toast('Ongeldige website of Google Maps-link');return}if(x.start&&x.end&&(is?x.end<=x.start:x.end<x.start)){toast(is?'Vertrekdatum moet na aankomst liggen':'Aankomstdatum mag niet voor vertrek liggen');return}if(!is&&x.durationMinutes!=null&&x.durationMinutes!==''&&(!Number.isInteger(Number(x.durationMinutes))||Number(x.durationMinutes)<0)){toast('Vul een geldige reistijd in');return}if(!is&&x.distance!==''&&(!Number.isFinite(Number(x.distance))||Number(x.distance)<0)){toast('Vul een geldige afstand in');return}await savePlanningWithAttachments(t,kind,r,x)})
 }
 
 let state=makeState();
@@ -1176,7 +1152,7 @@ function prepareState(s){s.trips.forEach(upgrade);s.central=Array.isArray(s.cent
 prepareState(state);
 let safetyTab='countries',libraryTab='personal';
 let navGroups=new Map(),mobileFolds=new Map(),responsivePending=false,compactReferences=false,menuOpen=false,menuReturnFocus=null,modalReturnFocus=null;
-let selectionOpen=new Set(),packOpen=new Set(),dayView='',infoQuery='',infoSort='category',docFilter='all',infoView='compact',pendingFiles=[];
+let selectionOpen=new Set(),packOpen=new Set(),dayView='',infoQuery='',infoSort='category',docFilter='all',infoView='timeline',pendingFiles=[];
 let page=['health','emergency'].includes(state.page)?'safety':pageNames[state.page]?state.page:'overview',filter='active',group='cat',search='',taskFilter='open',taskPhase='Alle fasen',taskOwner='all',modalAction=null,toastTimer,localError=false;
 const trip=()=>upgrade(state.trips.find(t=>t.id===state.active)||state.trips[0]);
 let db=null,revision=0,saveQueue=Promise.resolve(true),pendingWrites=0,storageMessage='Lokale gegevens openen…',lastSaved='',ready=false,storageBlocked=false,offlineReady=false,restoring=false;
@@ -1390,6 +1366,8 @@ const ICONS={
  tent:'<path d="M12 3 2 21h20L12 3zm0 9 5 9H7z"/>',
  ticket:'<path d="M3 6h18v4a2 2 0 0 0 0 4v4H3v-4a2 2 0 0 0 0-4zM15 6v3m0 3h0m0 3v3"/>',
  pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+ restaurant:'<path d="M5 3v7a3 3 0 0 0 6 0V3M8 3v18M19 3c-3 3-4 6-4 10h4m0-10v18"/>',
+ landmark:'<path d="M3 9 12 3l9 6H3zm2 12h14M6 11v7m6-7v7m6-7v7"/>',
  parking:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 18V7h5a3 3 0 0 1 0 6H9"/>',
  shirt:'<path d="m8 3-6 4 3 5 3-2v11h8V10l3 2 3-5-6-4a4 4 0 0 1-8 0z"/>',
  electronics:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/>',
@@ -1416,7 +1394,7 @@ const PAGE_ICONS={overview:'home',context:'users',travel:'route',manage:'setting
 const TONES={home:'teal',users:'teal',user:'teal',route:'blue',calendar:'blue',clock:'blue',car:'blue',ship:'blue',plane:'blue',train:'blue',bus:'blue',walk:'blue',bike:'blue',bed:'plum',tent:'plum',ticket:'gold',pin:'blue',parking:'blue',check:'gold',bag:'plum',shopping:'plum',folder:'blue',file:'blue',note:'gold',image:'plum',link:'teal',shield:'teal',health:'teal',globe:'teal',shirt:'plum',electronics:'blue',toiletry:'teal',shoes:'gold',dog:'gold'};
 function icon(name){return '<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+(ICONS[name]||ICONS.grid)+'</svg>'}
 function iconTile(name){return '<span class="icon-tile tone-'+(TONES[name]||'teal')+'">'+icon(name)+'</span>'}
-function typeIcon(type,kind=''){return ({Auto:'car',Huurauto:'car',Taxi:'car',Vliegtuig:'plane',Ferry:'ship',Trein:'train',Bus:'bus',Lopen:'walk',Fiets:'bike','Openbaar vervoer':'train',Hotel:'bed',Huurhuisje:'home',Camping:'tent','Bij familie':'home',Parkeerplek:'parking',Activiteit:'ticket'})[type]||(kind==='stay'?'bed':kind==='activity'?'ticket':'route')}
+function typeIcon(type,kind=''){return ({Auto:'car',Huurauto:'car',Taxi:'car',Vliegtuig:'plane',Ferry:'ship',Trein:'train',Bus:'bus',Lopen:'walk',Fiets:'bike','Openbaar vervoer':'train',Hotel:'bed',Huurhuisje:'home',Camping:'tent','Bij familie':'home',Parkeerplek:'parking',Parkeerplaats:'parking',Restaurant:'restaurant',Bezienswaardigheid:'landmark',Activiteit:'ticket'})[type]||(kind==='stay'?'bed':kind==='activity'?'ticket':'route')}
 function categoryIcon(cat){return ({Kleding:'shirt',Gezondheid:'health',Documenten:'folder',Elektronica:'electronics',Toiletartikelen:'toiletry',Onderweg:'route',Schoenen:'shoes',Honden:'dog',Verblijf:'bed',Vervoer:'route','Hotels en accommodaties':'bed','Evenementen en activiteiten':'ticket','Officiële reisdocumenten':'file','Abonnementen & toegangspassen':'ticket',Reisverzekering:'shield'})[cat]||'folder'}
 function helpButton(title,desc){return '<button type="button" class="icon-button context-help" data-action="context-help" data-title="'+esc(title)+'" data-description="'+esc(desc)+'" aria-label="Uitleg: '+esc(title)+'" title="Uitleg">'+icon('info')+'</button>'}
 function actionIcon(label,action){if(action==='info-timeline')return 'edit';if(action==='info-compact')return 'calendar';if(action==='reason'||label==='ⓘ')return 'info';if(action==='edit-record'&&label==='···')return 'more';if(/^Bewerk|^Aanpassen|^✎/.test(label))return 'edit';if(/^\+/.test(label))return '';if(/Afdrukken/.test(label))return 'print';if(/^Koppeling/.test(label))return 'link';if(/^Wis filters/.test(label))return 'filter';if(/vergrendelen/i.test(label))return 'lock';if(/downloaden|Bewaar bestand/i.test(label))return 'download';return PAGE_ICONS[action]||''}
@@ -1474,15 +1452,15 @@ function taskOwnerOptions(t){
 function mobileTaskRow(t,r,short=false,level=0,flat=false,sources=null){
  const kids=children(t,r),open=kids.filter(x=>!x.done).length,key='task:'+r.id;
  const parent=flat&&r.parentKey?t.records.find(x=>r.parentKey===(x.key||x.id)||r.parentKey===x.id):null;
- const meta=[r.due?formatDate(r.due)+(r.dueTime?' '+r.dueTime:''):'',ownerName(t,r.owner),r.taskStatus&&r.taskStatus!=='Niet nodig'?r.taskStatus:'',parent?'Subtaak van '+parent.label:'',kids.length?open+' van '+kids.length+' subtaken open':'',attachmentCount(t,'task:'+r.id)].filter(Boolean).join(' · ');
+ const meta=[r.due?formatDate(r.due)+(r.dueTime?' '+r.dueTime:''):'',ownerName(t,r.owner),r.taskStatus&&r.taskStatus!=='Niet nodig'?r.taskStatus:'',parent?'Subtaak van '+parent.label:'',kids.length?open+' van '+kids.length+' subtaken open':'',attachmentCount(t,'task:'+r.id),rm215ChecklistMeta(r)].filter(Boolean).join(' · ');
  const filtered=flat&&kids.some(c=>page==='today'?(c.retired||c.due!==selectedDay(t)):!taskMatches(t,c));
  const peers=!r.parentKey&&!r.retired?sortedTasks(t).filter(x=>!x.retired&&!x.parentKey&&x.phase===r.phase&&(x.due||'')===(r.due||'')&&(x.dueTime||'')===(r.dueTime||'')):[];
  const controls=btn('Bewerk','edit-record','link-button','data-id="'+esc(r.id)+'"')+btn('Waarom?','reason','link-button','data-id="'+esc(r.id)+'"')+(!r.parentKey&&!r.retired?btn('+ Subtaak','add-subtask','link-button','data-id="'+esc(r.id)+'"')+(peers.length>1?'<span class="reorder-controls">'+arrows('move-task',r.id,peers.findIndex(x=>x.id===r.id),peers.length)+'</span>':''):'')+linkDocs(t,'task:'+r.id);
  if(sources){
  const src=sources.find(m=>r.flowSources?.includes(m.id))||sources.find(m=>m.items.some(p=>rfMatches(r,p))),topic=src?rfTopic(src):'other';
- return '<div class="rf-task-entry '+(r.done?'done':'')+'"><div class="rf-task-line"><label class="rf-checkhit"><input class="check" type="checkbox" data-check="'+esc(r.id)+'" aria-label="'+esc(r.label)+'" '+(r.done?'checked':'')+' '+(r.retired||filtered?'disabled':'')+'></label><button type="button" class="rf-task-name" data-action="edit-record" data-id="'+esc(r.id)+'" aria-label="Bewerk '+esc(r.label)+'"><strong class="row-title">'+esc(r.label)+'</strong><small><span class="rf-task-topic '+rfTone(topic)+'">'+esc(rfTopicLabel(topic))+'</span>'+(meta?' · '+esc(meta):'')+'</small>'+(filtered?'<small>Wis het filter om de gehele hoofdtaak af te vinken.</small>':'')+'</button></div><details class="rf-task-details" '+mobileFoldAttrs(t,key)+'><summary aria-label="Details '+esc(r.label)+'">'+icon('chevron')+'</summary><div class="rf-task-extra">'+controls.replace(btn('Bewerk','edit-record','link-button','data-id="'+esc(r.id)+'"'),'')+'</div></details>'+(!flat&&!level&&kids.length?'<div class="rf-task-kids">'+kids.map(c=>mobileTaskRow(t,c,false,level+1,false,sources)).join('')+'</div>':'')+'</div>';
+ return '<div class="rf-task-entry '+(r.done?'done':'')+'"><div class="rf-task-line"><label class="rf-checkhit"><input class="check" type="checkbox" data-check="'+esc(r.id)+'" aria-label="'+esc(r.label)+'" '+(r.done?'checked':'')+' '+(r.retired||filtered?'disabled':'')+'></label><button type="button" class="rf-task-name" data-action="edit-record" data-id="'+esc(r.id)+'" aria-label="Bewerk '+esc(r.label)+'"><strong class="row-title">'+esc(r.label)+'</strong><small><span class="rf-task-topic '+rfTone(topic)+'">'+esc(rfTopicLabel(topic))+'</span>'+(meta?' · '+esc(meta):'')+'</small>'+(filtered?'<small>Wis het filter om de gehele hoofdtaak af te vinken.</small>':'')+'</button></div>'+rm215TaskQuick(t,r)+'<details class="rf-task-details" '+mobileFoldAttrs(t,key)+'><summary aria-label="Details '+esc(r.label)+'">'+icon('chevron')+'</summary><div class="rf-task-extra">'+controls.replace(btn('Bewerk','edit-record','link-button','data-id="'+esc(r.id)+'"'),'')+'</div></details>'+(!flat&&!level&&kids.length?'<div class="rf-task-kids">'+kids.map(c=>mobileTaskRow(t,c,false,level+1,false,sources)).join('')+'</div>':'')+'</div>';
  }
- return '<div class="mobile-task-row '+(r.done?'done':'')+'"><input class="check" type="checkbox" data-check="'+esc(r.id)+'" aria-label="'+esc(r.label)+'" '+(r.done?'checked':'')+' '+(r.retired||filtered?'disabled':'')+'><details class="mobile-task-detail" '+mobileFoldAttrs(t,key)+'><summary><span class="fold-copy"><strong class="row-title">'+esc(r.label)+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+(filtered?'<small>'+(page==='today'?'Bekijk deze hoofdtaak bij Taken om alle subtaken te zien.':'Wis het filter om de gehele hoofdtaak af te vinken.')+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="task-detail-body">'+(!flat&&!level&&kids.length?'<div class="subtasks">'+kids.map(c=>mobileTaskRow(t,c,false,level+1)).join('')+'</div>':'')+'<div class="task-detail-actions">'+controls+'</div></div></details></div>'
+ return '<div class="mobile-task-row '+(r.done?'done':'')+'"><input class="check" type="checkbox" data-check="'+esc(r.id)+'" aria-label="'+esc(r.label)+'" '+(r.done?'checked':'')+' '+(r.retired||filtered?'disabled':'')+'><details class="mobile-task-detail" '+mobileFoldAttrs(t,key)+'><summary><span class="fold-copy"><strong class="row-title">'+esc(r.label)+'</strong>'+(meta?'<small>'+esc(meta)+'</small>':'')+(filtered?'<small>'+(page==='today'?'Bekijk deze hoofdtaak bij Taken om alle subtaken te zien.':'Wis het filter om de gehele hoofdtaak af te vinken.')+'</small>':'')+'</span><span class="fold-chevron" aria-hidden="true">⌄</span></summary><div class="task-detail-body">'+(!flat&&!level&&kids.length?'<div class="subtasks">'+kids.map(c=>mobileTaskRow(t,c,false,level+1)).join('')+'</div>':'')+'<div class="task-detail-actions">'+controls+'</div></div></details>'+rm215TaskQuick(t,r)+'</div>'
 }
 
 function taskRow(r,short=false){const t=trip(),kids=children(t,r);if(!short)return mobileTaskRow(t,r);return '<div class="task-tree">'+basicTaskRow(r,short)+(short?'':('<div class="task-tools">'+btn('↑','move-task','link-button','data-id="'+esc(r.id)+'" data-delta="-1" aria-label="Taak omhoog"')+btn('↓','move-task','link-button','data-id="'+esc(r.id)+'" data-delta="1" aria-label="Taak omlaag"')+(!r.parentKey?btn('+ Subtaak','add-subtask','link-button','data-id="'+esc(r.id)+'"'):'')+linkDocs(t,'task:'+r.id)+'</div>'))+(kids.length?'<div class="subtasks">'+kids.map(c=>basicTaskRow(c,short)+(short?'':linkDocs(t,'task:'+c.id))).join('')+'</div>':'')+'</div>'}
@@ -1495,17 +1473,19 @@ function overview(t){
  '<div class="overview-grid">'+mobileFold(t,'overview:tasks','Volgende taken',(a.total-a.done)+' open',sortedTasks(t).filter(r=>!r.done&&!r.retired&&!r.parentKey).slice(0,5).map(r=>taskRow(r,true)).join('')||'<p class="empty">Geen open taken.</p>','home-fold')+mobileFold(t,'overview:trip','Reis in vogelvlucht',t.legs.length+' trajecten · '+t.stays.length+' verblijven','<div class="timeline">'+[...t.legs,...t.stays].sort((a,b)=>(a.start||'9999').localeCompare(b.start||'9999')).map(l=>'<div class="list-row">'+iconTile(typeIcon(l.type))+'<div class="grow"><div class="row-title">'+esc(l.name||l.type)+'</div><small>'+esc(l.type)+' · '+esc(formatDate(l.start))+'</small></div></div>').join('')+'</div>','home-fold')+'</div>';
 }
 
-function packItemMeta(t,r){return [group!=='owner'?ownerName(t,r.owner):'',group!=='pouch'&&r.pouch&&r.pouch!=='Niet toegewezen'?r.pouch:'',group!=='bag'&&effectiveBag(t,r)!=='Niet toegewezen'?effectiveBag(t,r):''].filter(Boolean).join(' · ')}
+function packItemMeta(t,r,linkedIds=rmOccasionIds(t,r)){return [group!=='owner'?ownerName(t,r.owner):'',group!=='pouch'&&r.pouch&&r.pouch!=='Niet toegewezen'?r.pouch:'',group!=='bag'&&effectiveBag(t,r)!=='Niet toegewezen'?effectiveBag(t,r):'',...rmSelected(t).filter(o=>linkedIds.includes(o.id)).map(o=>o.name),r.separateId?'Apart meenemen':''].filter(Boolean).join(' · ')}
 function packProgress(c,kind){return '<div class="pack-progress compact-progress"><div class="progress-label"><strong>'+(c.total-c.done)+(kind==='task'?' taken open':' nog te pakken')+'</strong><small>'+c.done+' van '+c.total+' '+(kind==='task'?'gereed':'ingepakt')+'</small></div>'+progress(c)+'</div>'}
 function packContent(t){
- const count=counts(t,'item'),rows=t.records.filter(r=>r.kind==='item'&&(filter==='retired'?r.retired:!r.retired)&&(filter==='open'?!r.done:filter==='done'?r.done:true)&&(!search||[r.label,r.cat,ownerName(t,r.owner),r.pouch,r.reason].join(' ').toLowerCase().includes(search.toLowerCase())));
- const groups=new Map();if(group==='cat'&&filter==='active'&&!search)for(const cat of categories)groups.set(cat,[]);if(group==='occasion'){for(const o of rmSelected(t))groups.set(o.groupName+' · '+o.name,[])}if(group==='pouch')for(const p of ['Niet toegewezen',...t.pouchNames])groups.set(p,[]);if(group==='bag')for(const b of ['Niet toegewezen',...t.bags])groups.set(b,[]);for(const r of rows){const names=group==='occasion'?rmSelected(t).filter(o=>rmOccasionIds(t,r).includes(o.id)).map(o=>o.groupName+' · '+o.name):[group==='bag'?effectiveBag(t,r):r[group]||'Niet toegewezen'];for(const k of names.length?new Set(names):['Niet aan gelegenheid gekoppeld']){if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}}
+ const count=counts(t,'item'),occById=new Map(rmSelected(t).map(o=>[o.id,o.name])),candidateIndex=rm215OccIndex(t),rows=t.records.filter(r=>r.kind==='item'&&(filter==='retired'?r.retired:!r.retired)&&(filter==='open'?!r.done:filter==='done'?r.done:true)&&(!search||[r.label,r.cat,ownerName(t,r.owner),r.pouch,r.reason,...(candidateIndex.get(r.id)||[]).map(id=>occById.get(id))].join(' ').toLowerCase().includes(search.toLowerCase())));
+ const occIndex=candidateIndex,selectedById=new Map(rmSelected(t).map(o=>[o.id,o]));
+ const groups=new Map();if(group==='cat'&&filter==='active'&&!search)for(const cat of categories)groups.set(cat,[]);if(group==='occasion'){for(const o of selectedById.values())groups.set(o.id,[])}if(group==='pouch')for(const p of ['Niet toegewezen',...t.pouchNames])groups.set(p,[]);if(group==='bag')for(const b of ['Niet toegewezen',...t.bags])groups.set(b,[]);for(const r of rows){const names=group==='occasion'?(occIndex.get(r.id)||[]):[group==='bag'?effectiveBag(t,r):r[group]||'Niet toegewezen'];for(const k of names.length?new Set(names):['Niet aan gelegenheid gekoppeld']){if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}}
+
  const compact=true;
  const groupsLabel={cat:'Categorie',owner:'Persoon',pouch:'Pouch',bag:'Bagage',occasion:'Gelegenheid'},statusLabel={active:'Alle actieve Items',open:'Nog inpakken',done:'Ingepakt',retired:'Niet meer relevant'};
  const select=(id,lab,values,current)=>'<label>'+lab+'<select id="'+id+'" aria-label="'+lab+'">'+Object.entries(values).map(([v,l])=>'<option value="'+v+'" '+(current===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>';
  return rfHeader('Paklijst','Tik een Item aan om te bewerken; veeg naar rechts om af te vinken of naar links voor acties. Op de computer gebruik je de drie puntjes.',btn('+ Item','add-item','rf-link'))+packProgress(count,'item')+(t.flow?'':checklistSuggestions(t,'item'))+(rmUndo?.tripId===t.id?'<div class="suggestion-strip">Items verwijderd '+btn('Ongedaan maken','pack-undo','subtle')+'</div>':'')+
  '<div class="list-tools"><label class="search-control">'+icon('search')+'<input id="pack-search" type="search" placeholder="Zoek Items…" aria-label="Zoeken in paklijst" value="'+esc(search)+'"></label>'+'<div class="rf-pack-filters">'+select('pack-group-select','Groeperen',groupsLabel,group)+select('pack-filter','Status',statusLabel,filter)+'</div>'+mobileFold(t,'pack:tools','Meer opties','', '<div class="toolbar">'+btn('Bagage beheren','bags','subtle')+btn('Items kiezen','selection','rf-link')+btn('Meerdere verwijderen','pack-bulk-remove','subtle')+btn('Alles uitklappen','pack-expand','subtle')+btn('Alles inklappen','pack-collapse','subtle')+'</div>','compact-options')+'</div>'+
- '<div class="pack-groups">'+[...groups].map(([name,rs])=>{const key=group+':'+name,drop=['cat','pouch','bag'].includes(group)?'data-drop-kind="'+group+'" data-drop-name="'+esc(name)+'"':'';return '<details class="card compact-pack group-tone '+groupTone(name)+'" data-pack-group="'+esc(key)+'" '+(packOpen.has(key)||search?'open':'')+' '+drop+'><summary '+drop+'><strong class="group-name">'+iconTile(group==='cat'?categoryIcon(name):group==='owner'?'users':'bag')+esc(group==='owner'?ownerName(t,name):name)+'</strong><span>'+ (compact?(rs.length&&rs.every(x=>x.done)?'<span class="group-ready">✓ Gereed</span>':rs.length?rs.filter(x=>!x.done).length+' te pakken':'Leeg'):rs.filter(x=>!x.done).length+' open · '+rs.length+' '+(rs.length===1?'item':'Items'))+'</span></summary><div '+drop+'>'+((filter!=='retired'&&(group!=='occasion'||rmSelected(t).some(o=>o.groupName+' · '+o.name===name)))?'<div class="group-add-toolbar">'+btn('+ Item','pack-local-add','rf-link','data-kind="'+group+'" data-name="'+esc(group==='occasion'?rmSelected(t).find(o=>o.groupName+' · '+o.name===name)?.id:name)+'"')+btn('+ Meerdere','pack-local-bulk','rf-link','data-kind="'+group+'" data-name="'+esc(group==='occasion'?rmSelected(t).find(o=>o.groupName+' · '+o.name===name)?.id:name)+'"')+'</div>':'')+rs.map(r=>rfPackRow(t,r)).join('')+(!rs.length?'<p class="small compact-empty">Nog geen Items.</p>':'')+'</div></details>'}).join('')+'</div>'+(!groups.size?'<div class="card empty">Geen Items in deze weergave.</div>':'')
+ '<div class="pack-groups">'+[...groups].map(([name,rs])=>{const key=group+':'+name,occ=group==='occasion'?selectedById.get(name):null,display=occ?occ.groupName+' · '+occ.name:name,drop=['cat','pouch','bag'].includes(group)?'data-drop-kind="'+group+'" data-drop-name="'+esc(name)+'"':'';return '<details class="card compact-pack group-tone '+groupTone(name)+'" data-pack-group="'+esc(key)+'" '+(packOpen.has(key)||search?'open':'')+' '+drop+'><summary '+drop+'><strong class="group-name">'+iconTile(group==='cat'?categoryIcon(name):group==='owner'?'users':'bag')+esc(group==='owner'?ownerName(t,name):display)+'</strong><span>'+ (compact?(rs.length&&rs.every(x=>x.done)?'<span class="group-ready">✓ Gereed</span>':rs.length?rs.filter(x=>!x.done).length+' te pakken':'Leeg'):rs.filter(x=>!x.done).length+' open · '+rs.length+' '+(rs.length===1?'item':'Items'))+'</span></summary><div '+drop+'>'+((filter!=='retired'&&(group!=='occasion'||!!occ))?'<div class="group-add-toolbar">'+btn('+ Item','pack-local-add','rf-link','data-kind="'+group+'" data-name="'+esc(name)+'"')+btn('+ Meerdere','pack-local-bulk','rf-link','data-kind="'+group+'" data-name="'+esc(name)+'"')+'</div>':'')+rs.map(r=>rfPackRow(t,r,occIndex.get(r.id)||[])).join('')+(!rs.length?'<p class="small compact-empty">Nog geen Items.</p>':'')+'</div></details>'}).join('')+'</div>'+(!groups.size?'<div class="card empty">Geen Items in deze weergave.</div>':'')
 }
 
 function tasksContent(t){
@@ -1582,10 +1562,10 @@ function dossier(t){
  if(infoView==='compact')return header('Reisprogramma','Compact, chronologisch overzicht zonder knoppen bij iedere regel. Afdrukken of PDF bewaren maakt een leesbare kopie buiten de kluis.',btn('Bewerken','info-timeline','subtle')+btn('Afdrukken / PDF','print-itinerary','button'))+mobileFold(t,'program:options','Weergaveopties',compactReferences?'Referenties zichtbaar':'Referenties verborgen',btn(compactReferences?'Referenties verbergen':'Referenties tonen','compact-refs','subtle','aria-pressed="'+compactReferences+'"'),'compact-options program-options')+compactItinerary(t);
  const events=itineraryEvents(t),{dates,truncated}=itineraryDates(t,events),undated=events.filter(e=>!e.date);
  const general=t.docs.filter(x=>hasDocLink(x,'trip')).length+t.notes.filter(x=>x.link==='trip').length;
- return header('Reisprogramma','Chronologisch overzicht met boekingsdetails en gekoppelde informatie. Tijden zijn lokaal ingevoerd; afstanden worden niet automatisch berekend.',btn('Planning','planning','subtle')+btn('+ Activiteit','add-activity','button'))+
- '<p class="small program-caveat">Tijden lokaal; afstanden niet automatisch berekend.</p><div class="toolbar">'+btn('Compact overzicht','info-compact','subtle')+btn('Afdrukken / PDF','print-itinerary','subtle')+'</div><div class="day-list">'+dates.map(d=>dayCard(t,d,events)).join('')+'</div>'+
+ return header('Reisprogramma','Chronologisch overzicht met boekingsdetails en gekoppelde informatie. Tijden zijn lokaal ingevoerd; afstanden worden niet automatisch berekend.',btn('Vandaag','today','subtle')+btn('+ Activiteit','add-activity','rf-link'))+
+ '<p class="small program-caveat">Tijden lokaal; afstanden niet automatisch berekend.</p><div class="toolbar">'+btn('Afdrukweergave','info-compact','subtle')+btn('Afdrukken / PDF','print-itinerary','subtle')+'</div><div class="day-list">'+dates.map(d=>dayCard(t,d,events)).join('')+'</div>'+
  (truncated?'<p class="warning-box">Voor deze lange reis worden maximaal 366 opeenvolgende reisdagen getoond, plus alle expliciet geplande data.</p>':'')+
- (undated.length?'<section class="card section-gap"><h2>Datum nog niet ingevuld</h2>'+undated.map(e=>eventCard(t,e)).join('')+'</section>':'')+
+ (undated.length?'<section class="card section-gap"><h2>Nog te plannen</h2>'+undated.map(e=>eventCard(t,e)).join('')+'</section>':'')+
  (!dates.length&&!undated.length?'<div class="empty card">Voeg vervoer, verblijven of activiteiten toe aan de planning.</div>':'')+
  '<section class="card section-gap"><h2>Algemene reisinformatie</h2>'+linkedInfoInline(t,'trip')+(!general?'<p class="small">Nog geen algemene notities of bijlagen.</p>':'')+'</section>'
 }
@@ -1606,7 +1586,7 @@ function documentRegister(t){
   if(!groups.has(name))groups.set(name,[]);groups.get(name).push(x)
  }
  const show=[...groups].filter(([,rows])=>rows.length),sorts={category:'Categorie',date:'Datum nodig',link:'Gekoppeld onderdeel'},types={all:'Alles',files:'Bestanden',notes:'Notities',refs:'Verwijzingen'};
- return header('Documenten & notities','Tik op een tegel voor de volledige titel, inhoud, koppelingen en bewerken. Zoek op naam, tekst of boeking.',btn('+ Informatie','add-doc','button')+btn('+ Verwijzing','add-reference','subtle','data-category="Overig"'))+
+ return header('Documenten & notities','Tik op een tegel voor de volledige titel, inhoud, koppelingen en bewerken. Zoek op naam, tekst of boeking.',btn('+ Informatie','add-doc','button')+btn('+ Link','rm215-link-add','subtle','data-link="trip"')+btn('+ Verwijzing','add-reference','subtle','data-category="Overig"'))+
  '<div class="warning-box">Geen identiteitskopieën, betaalgegevens, inloggegevens of vertrouwelijke boekingscodes. Medische documenten en polissen: gebruik een verwijzing.</div>'+
  '<div class="list-tools section-gap"><label class="search-control">'+icon('search')+'<input id="info-search" type="search" value="'+esc(infoQuery)+'" placeholder="Zoek document of notitie…" aria-label="Zoek documenten en notities"></label>'+mobileFold(t,'docs:filters','Filters',sorts[infoSort]+' · '+types[docFilter],'<div class="task-filterbar"><label>Groeperen<select id="info-sort">'+Object.entries(sorts).map(([v,l])=>'<option value="'+v+'" '+(v===infoSort?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>Soort<select id="doc-filter">'+Object.entries(types).map(([v,l])=>'<option value="'+v+'" '+(v===docFilter?'selected':'')+'>'+l+'</option>').join('')+'</select></label>'+btn('Wis filters','clear-doc-filters','link-button')+'</div>','filter-fold',docFilter!=='all'||infoSort!=='category')+'</div>'+
  '<div class="document-groups">'+show.map(([name,rows])=>mobileFold(t,'docs:'+infoSort+':'+name,name,rows.length+' '+(rows.length===1?'onderdeel':'onderdelen'),'<div class="document-tiles">'+rows.map(x=>documentTile(t,x,x.source==='note')).join('')+'</div>','doc-group',!!infoQuery)).join('')+'</div>'+
@@ -1872,7 +1852,7 @@ function render(focus=false){
  const content=$('#content'),before=document.activeElement,token=content.contains?.(before)?focusToken(before):null;
  const t=trip();refreshChrome();const f={overview,context:rfContext,travel:rfTravel,modules:rfChoices,'review-modules':rfReviewPage,manage:rfManagePage,profiles:profilesPage,safety:safetyPage,selection,'task-selection':taskSelection,tasks,pack,dossier,documents:documentRegister,health:healthPage,emergency:emergencyQuick,planning,shopping,today,library,archive,settings}[page]||overview;content.setAttribute?.('data-page',page);content.innerHTML=rfBar(t)+f(t)+(localError?'<div class="warning-box">Lokale opslag niet beschikbaar; wijzigingen zijn NIET bevestigd. Exporteer je gegevens vóór je dit venster sluit.</div>':'');state.page=page;if(focus){window.scrollTo(0,0);content.focus({preventScroll:true})}else if($('#overlay').hidden)restoreFocusToken(token,content);
 }
-function showPage(id){if(!pageNames[id]||cloudBusy)return;if(id==='dossier'&&infoView==='files')infoView='compact';clearItineraryPrint();if(id==='health'){safetyTab='health';id='safety'}if(page!==id)navGroups.clear();if(!$('#overlay').hidden)closeModal(false);page=id;state.page=id;save();setMenu(false,false);render(true);if((id==='safety'||id==='emergency')&&typeof fetch==='function'&&!publicBz){const t=trip();loadPublicBz().then(()=>{if(trip()===t&&['safety','emergency'].includes(page))render()})}}
+function showPage(id){if(!pageNames[id]||cloudBusy)return;if(id==='dossier'&&infoView==='files')infoView='timeline';clearItineraryPrint();if(id==='health'){safetyTab='health';id='safety'}if(page!==id)navGroups.clear();if(!$('#overlay').hidden)closeModal(false);page=id;state.page=id;save();setMenu(false,false);render(true);if((id==='safety'||id==='emergency')&&typeof fetch==='function'&&!publicBz){const t=trip();loadPublicBz().then(()=>{if(trip()===t&&['safety','emergency'].includes(page))render()})}}
 function rfDialogViewport(){
  const overlay=$('#overlay'),v=window.visualViewport;
  if(!overlay?.style||!v)return;
@@ -1909,10 +1889,11 @@ function modalField(name,label,value='',type='text',extra=''){if(type==='time'){
 function modalSelect(name,label,values,value){return '<div class="field"><label for="modal-'+name+'">'+esc(label)+'</label><select id="modal-'+name+'" name="'+name+'">'+opts(values,value)+'</select></div>'}
 function modalForm(body,submit='Bewaren'){return '<form id="modal-form" class="rm-dialog-form"><div class="form-grid">'+body+'</div><div class="dialog-actions">'+btn('Annuleren','close','subtle','type="button"')+'<button type="submit" class="button">'+esc(submit)+'</button></div></form>'}
 function recordModal(kind,r=null,parent=null){
- const isItem=kind==='item',t=trip(),body=modalField('label',isItem?'Naam van het item':'Naam van de taak',r?.label||'','text','required maxlength="100"')+personSelect(t,'owner','Voor',r?.owner||parent?.owner||'Ikzelf',true,true)+(isItem?modalField('qty','Aantal (leeg = onbekend)',r?.qty??'','number','min="0" max="999"')+modalSelect('unit','Eenheid',['stuk','paar','set','lijst',''],r?.unit||'stuk')+'<details class="record-options full-row"><summary>Categorie, pouch en bagage</summary><div class="form-grid">'+modalSelect('cat','Categorie',categories,r?.cat||'Overig')+modalSelect('pouch','Pouch',['Niet toegewezen',...trip().pouchNames],r?.pouch||'Niet toegewezen')+modalSelect('bag','Bagage',['Niet toegewezen',...t.bags],r?.bag||'Niet toegewezen')+'</div></details>':modalSelect('phase','Fase',phases,r?.phase||parent?.phase||'Ruim voor vertrek')+'<details class="record-options full-row"><summary>Deadline en bevestiging'+(r?.due?' · '+esc(formatDate(r.due)):'')+'</summary><div class="form-grid">'+modalField('due','Deadline (optioneel)',r?.due||'','date')+modalField('dueTime','Tijd (optioneel)',r?.dueTime||'','time')+modalSelect('taskStatus','Bevestiging',['Niet nodig','Nog regelen','Bevestigd'],r?.taskStatus||'Niet nodig')+'</div></details>')+(r?'<details class="record-options full-row"><summary>Meer opties</summary><div class="record-option-actions"><small>Handmatige aanpassingen blijven bij herberekening behouden.</small>'+(r.kind==='item'&&r.key==='partner-kleding'?btn('Naar voorbereidingen verplaatsen','convert-partner-task','subtle','type="button" data-id="'+esc(r.id)+'"'):'')+btn('Bewaar in bibliotheek','central-save','subtle','type="button" data-type="'+kind+'" data-id="'+esc(r.id)+'"')+btn('Bewaar in reisprofiel','profile-from-record','subtle','type="button" data-id="'+esc(r.id)+'"')+btn(r.retired?'Opnieuw activeren':'Niet meer relevant maken',r.retired?'unretire':'suppress','subtle','type="button" data-id="'+esc(r.id)+'"')+'</div></details>':'');
+ const isItem=kind==='item',t=trip(),body=modalField('label',isItem?'Naam van het item':'Naam van de taak',r?.label||'','text','required maxlength="100"')+personSelect(t,'owner','Voor',r?.owner||parent?.owner||'Ikzelf',true,true)+(isItem?modalField('qty','Aantal (leeg = onbekend)',r?.qty??'','number','min="0" max="999"')+modalSelect('unit','Eenheid',['stuk','paar','set','lijst',''],r?.unit||'stuk')+'<details class="record-options full-row"><summary>Categorie, pouch en bagage</summary><div class="form-grid">'+modalSelect('cat','Categorie',categories,r?.cat||'Overig')+modalSelect('pouch','Pouch',['Niet toegewezen',...trip().pouchNames],r?.pouch||'Niet toegewezen')+modalSelect('bag','Bagage',['Niet toegewezen',...t.bags],r?.bag||'Niet toegewezen')+'</div></details>':modalSelect('phase','Fase',phases,r?.phase||parent?.phase||'Ruim voor vertrek')+'<details class="record-options full-row"><summary>Deadline en bevestiging'+(r?.due?' · '+esc(formatDate(r.due)):'')+'</summary><div class="form-grid">'+modalField('due','Deadline (optioneel)',r?.due||'','date')+modalField('dueTime','Tijd (optioneel)',r?.dueTime||'','time')+modalSelect('taskStatus','Bevestiging',['Niet nodig','Nog regelen','Bevestigd'],r?.taskStatus||'Niet nodig')+'</div></details>')+(r?(isItem?'<div class="full-row rm215-inline">'+btn('Gelegenheden · '+rmOccasionIds(t,r).length,'rm215-occ-edit','rf-link','type="button" data-id="'+esc(r.id)+'"')+'</div>':rm215TaskQuick(t,r))+'<details class="record-options full-row"><summary>Meer opties</summary><div class="record-option-actions"><small>Handmatige aanpassingen blijven bij herberekening behouden.</small>'+(r.kind==='item'&&r.key==='partner-kleding'?btn('Naar voorbereidingen verplaatsen','convert-partner-task','subtle','type="button" data-id="'+esc(r.id)+'"'):'')+btn('Bewaar in bibliotheek','central-save','subtle','type="button" data-type="'+kind+'" data-id="'+esc(r.id)+'"')+btn('Bewaar in reisprofiel','profile-from-record','subtle','type="button" data-id="'+esc(r.id)+'"')+btn(r.retired?'Opnieuw activeren':'Niet meer relevant maken',r.retired?'unretire':'suppress','subtle','type="button" data-id="'+esc(r.id)+'"')+'</div></details>':'');
  openModal(r?'Aanpassen':isItem?'Items toevoegen':'Taak toevoegen',modalForm(body),fd=>{const values=Object.fromEntries(fd);const label=values.label.trim();if(!label)return;const next={label,owner:values.owner};if(isItem)Object.assign(next,{qty:values.qty===''?null:Number(values.qty),unit:values.unit,cat:values.cat,pouch:values.pouch,bag:values.bag});else Object.assign(next,{phase:values.phase,due:values.due,dueTime:values.dueTime,taskStatus:values.taskStatus});if(r){if(isItem&&!r.occasionItemId){const match=rmRequirements(t).find(p=>rmMatches(r,p));if(match)r.occasionItemId=match.occasionItemId}if(isItem&&r.qty!==next.qty&&r.done&&(next.qty===null||Number(next.qty)>Number(r.qty)))r.done=false;Object.assign(r,next);if(isItem&&Object.hasOwn(t.clothesQty,r.key))delete t.clothesQty[r.key];r.override=true;r.edited=true}else t.records.push({...next,...(parent?{parentKey:parent.key||parent.id}:{}),id:uid(),kind,reason:'Handmatig door gebruiker toegevoegd.',manual:true,done:false,retired:false,override:true});if(parent)parent.done=false;change();closeModal();render();toast('Opgeslagen')});
 }
-function activityModal(a=null,date='',preset=''){const t=trip();pendingFiles=[];openModal(a?'Activiteit / tussenstap bewerken':'Activiteit / tussenstap toevoegen',modalForm(modalField('title','Naam',a?.title||'','text','required maxlength="100"')+modalSelect('type','Soort',['Activiteit','Bezienswaardigheid','Voorstelling','Evenement','Restaurant','Tussenstop','Parkeerplaats','Afspraak','Overig'],a?.type||preset||'Activiteit')+modalField('place','Locatie / plaats',a?.place||'')+modalField('address','Adres',a?.address||'')+((a?.type||preset)==='Parkeerplaats'?'<div class="field full-row">'+btn('Zoek parkeerplek bij ingevulde plaats','maps-parking','subtle','type="button"')+'<small>Vul na zoeken de gekozen parkeerlocatie en het adres in.</small></div>':'')+modalField('date','Datum',a?.date||date,'date')+modalField('time','Begintijd lokaal (optioneel)',a?.time||'','time')+modalSelect('timeMode','Tijdtype',['Automatisch','Vast','Flexibel'],a?.timeMode==='flex'?'Flexibel':a?.timeMode==='fixed'?'Vast':'Automatisch')+'<div class="field full-row"><small>Automatisch: ingevulde tijd is vast; zonder tijd is een onbevestigde activiteit vrij te plannen.</small></div>'+modalField('durationMinutes','Bezoekduur in minuten (flexibel)',a?.durationMinutes??'','number','min="0" step="1"')+modalField('endTime','Eindtijd lokaal',a?.endTime||'','time')+modalSelect('status','Status',['Onbekend','Voorlopig','Bevestigd'],a?.status||'Voorlopig')+modalField('ref','Boekingsreferentie (niet vertrouwelijk)',a?.ref||'')+bookingFields(a||{})+'<div class="field full-row"><label>Bijzonderheden / boekingsinfo</label><textarea name="info" rows="3">'+esc(a?.info||'')+'</textarea></div>'+planningAttachmentFields(t,a?'activity:'+a.id:'')),async fd=>{const x=Object.fromEntries(fd);x.timeMode=x.timeMode==='Flexibel'?'flex':x.timeMode==='Vast'?'fixed':'';if(x.status==='Bevestigd'&&x.timeMode==='flex'){toast('Een bevestigde activiteit is een vast moment. Kies Vast of Automatisch.');return}if(x.time&&x.endTime&&x.endTime<x.time){toast('Eindtijd ligt vóór begintijd; gebruik een aparte volgende-dagstap');return}await savePlanningWithAttachments(t,'activity',a,x)})}
+function activityModal(a=null,date='',preset=''){rm215ActivityModal(a,date,preset)}
+
 function noteModal(n=null,key='trip'){infoModal(n,'note',key)}
 let cloudBusy=false,cloudMessage='',cloudList=[],cloudSelected='',cloudPending=null,cloudGISReady=false,cloudClient='',cloudVerified=false,cloudConflict=false,cloudMatch=null;
 let cloudReview=null,cloudChoices=Object.create(null),cloudRecoveryKeys=[];
@@ -2054,21 +2035,21 @@ function containerModal(kind,old=''){const t=trip(),is=kind==='pouch',arr=is?t.p
 function shopping(t){return header('Onderweg kopen','Aankopen tijdens de reis staan los van de paklijst.',btn('+ Toevoegen','add-buy','button'))+'<section class="card section-gap">'+t.shopping.map(x=>'<div class="list-row"><input class="check" type="checkbox" data-buy="'+esc(x.id)+'" '+(x.done?'checked':'')+' aria-label="'+esc(x.title)+'"><div class="grow"><strong>'+esc(x.title)+'</strong><small style="display:block">'+esc(x.place||'Locatie nog niet bepaald')+'</small></div>'+btn('Bewerk','edit-buy','subtle','data-id="'+esc(x.id)+'"')+'</div>').join('')+(!t.shopping.length?'<p>Bijvoorbeeld whisky op de ferry. Staat los van de inpakvoortgang.</p>':'')+'</section>'}
 function buyModal(r){const t=trip();openModal('Onderweg kopen',modalForm(modalField('title','Wat kopen?',r?.title||'','text','required')+modalField('place','Waar / bij welk traject?',r?.place||'')),fd=>{const x=Object.fromEntries(fd);if(r)Object.assign(r,x);else t.shopping.push({...x,id:uid(),done:false});change();closeModal();render()})}
 function docModal(d=null,key='trip',category='Automatisch'){if(blockedCategory(d?.category||category)){toast('Deze categorie is uitgesloten');return}if(d?.type==='Verwijzing'){referenceModal(d);return}infoModal(d,'doc',key,category)}
-const demoFileLimit=500000;let infoBusy=false;
+const demoFileLimit=2000000;let infoBusy=false;
 function planningAttachmentFields(t,key){
  const ds=key?t.docs.filter(d=>hasDocLink(d,key)):[],ns=key?t.notes.filter(n=>n.link===key):[];
- return '<section class="field full-row booking-attachments"><h3>Boekingsbevestigingen, tickets en bijlagen</h3>'+(ds.length||ns.length?'<ul class="attached-list">'+[...ds,...ns].map(d=>'<li>'+esc(d.title)+'</li>').join('')+'</ul>':'')+'<label for="info-files" id="info-drop" class="info-drop">Sleep / plak een bestand hier of kies bestanden<input id="info-files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain"></label><small id="info-file-list">Geen nieuwe bestanden geselecteerd</small><small>Wordt bij Bewaren direct gekoppeld. PDF, PNG, JPEG, TXT, max. 500 kB per bestand. Geen vertrouwelijke documenten of toegangscodes.</small></section>';
+ return '<section class="field full-row booking-attachments"><h3>Boekingsbevestigingen, tickets en bijlagen</h3>'+(ds.length||ns.length?'<ul class="attached-list">'+[...ds,...ns].map(d=>'<li>'+esc(d.title)+'</li>').join('')+'</ul>':'')+'<label for="info-files" id="info-drop" class="info-drop">Sleep / plak een bestand hier of kies bestanden<input id="info-files" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain"></label><small id="info-file-list">Geen nieuwe bestanden geselecteerd</small><small>Wordt bij Bewaren direct gekoppeld. PDF, PNG, JPEG, TXT, max. 2 MB per bestand. Geen vertrouwelijke documenten of toegangscodes.</small></section>';
 }
 async function savePlanningWithAttachments(t,kind,r,x){
  if(infoBusy)return;const selected=[...pendingFiles];
- if(selected.some(f=>!docType(f)||f.size>demoFileLimit||!f.size)){toast('Kies ondersteunde bestanden van maximaal 500 kB');return}
+ if(selected.some(f=>!docType(f)||f.size>demoFileLimit||!f.size)){toast('Kies ondersteunde bestanden van maximaal 2 MB');return}
  const coll=kind==='leg'?'legs':kind==='stay'?'stays':'activities',id=r?.id||uid(),key=kind+':'+id,action=modalAction;
  infoBusy=true;
  try{
   const newDocs=[];for(const f of selected)newDocs.push({id:uid(),title:f.name||'Geplakt bestand',type:docType(f),data:await fileData(f),link:key});
   if(action!==modalAction||trip().id!==t.id)return;
   const before=t[coll],docs=t.docs,dirty=t.dirty,updated=state.updated;
-  t[coll]=r?before.map(y=>y.id===id?{...y,...x,id}:y):[...before,{...x,id}];t.docs=[...docs,...newDocs];t.dirty=true;if(t.flow)rfSync(t);const ok=await change();
+  const next={...(r||{}),...x,id};if(r)rm215InvalidateChanged(t,kind,r,next);t[coll]=r?before.map(y=>y.id===id?next:y):[...before,next];t.docs=[...docs,...newDocs];t.dirty=true;if(t.flow)rfSync(t);const ok=await change();
   if(!ok){closeModal();render();toast('Niet lokaal bevestigd. Wijzigingen alleen in geheugen; exporteer een back-up.');return}
   pendingFiles=[];closeModal();render();toast('Bewaard'+(newDocs.length?' met '+newDocs.length+' gekoppelde bijlage(n)':''));
  }catch{toast('Bestand onleesbaar; niets opgeslagen')}finally{infoBusy=false}
@@ -2079,11 +2060,11 @@ function infoModal(existing=null,kind='doc',key='trip',category='Automatisch'){
  const t=trip(),choices=links(t);pendingFiles=[];
  if(existing?.link&&!choices.some(x=>x[0]===existing.link))choices.push([existing.link,'Oude koppeling – opnieuw koppelen']);
  const link=existing?.link||key;
- openModal(existing?'Informatie bewerken':'Informatie toevoegen',modalForm('<div class="field full-row"><label>Primaire koppeling</label><select name="link">'+choices.map(([k,v])=>'<option value="'+esc(k)+'" '+(k===link?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>'+modalSelect('category','Documentcategorie',['Automatisch',...docCategories],existing?.category||category)+personSelect(t,'owner','Voor wie?',existing?.owner||'',true,false,true)+modalField('title','Naam (optioneel)',existing?.title||'')+'<div class="field full-row"><label>Tekst, link of notitie</label><textarea name="body" rows="5" maxlength="5000" placeholder="Typ of plak informatie…">'+esc(existing?.body||'')+'</textarea></div><div class="field full-row"><label for="info-files" id="info-drop" class="info-drop">Sleep / plak bestanden hier of selecteer bestanden<input id="info-files" type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain"></label><small id="info-file-list">'+(existing?.data?'Bestaand bestand blijft behouden.':'Geen bestanden geselecteerd')+'</small><small>PDF, PNG, JPEG of TXT, maximaal 500 kB per bestand. Geen vertrouwelijke documenten of toegangscodes.</small></div>'),async fd=>{
+ openModal(existing?'Informatie bewerken':'Informatie toevoegen',modalForm('<div class="field full-row"><label>Primaire koppeling</label><select name="link">'+choices.map(([k,v])=>'<option value="'+esc(k)+'" '+(k===link?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>'+modalSelect('category','Documentcategorie',['Automatisch',...docCategories],existing?.category||category)+personSelect(t,'owner','Voor wie?',existing?.owner||'',true,false,true)+modalField('title','Naam (optioneel)',existing?.title||'')+'<div class="field full-row"><label>Tekst, link of notitie</label><textarea name="body" rows="5" maxlength="5000" placeholder="Typ of plak informatie…">'+esc(existing?.body||'')+'</textarea></div><div class="field full-row"><label for="info-files" id="info-drop" class="info-drop">Sleep / plak bestanden hier of selecteer bestanden<input id="info-files" type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.txt,application/pdf,image/png,image/jpeg,text/plain"></label><small id="info-file-list">'+(existing?.data?'Bestaand bestand blijft behouden.':'Geen bestanden geselecteerd')+'</small><small>PDF, PNG, JPEG of TXT, maximaal 2 MB per bestand. Geen vertrouwelijke documenten of toegangscodes.</small></div>'),async fd=>{
    const selected=[...pendingFiles],body=String(fd.get('body')||'').trim(),title=String(fd.get('title')||'').trim(),link=String(fd.get('link')||'trip'),category=String(fd.get('category')||'Automatisch'),owner=String(fd.get('owner')||'');
    if(blockedCategory(category)){toast('Legitimatie en betaalgegevens zijn uitgesloten.');return}if(sensitiveCategory(category)){toast('Gebruik voor deze categorie een beveiligde documentverwijzing, geen bijlage of vrije notitie.');return}
    if(!existing&&!body&&!selected.length){toast('Voeg tekst of een bestand toe');return}
-   if(selected.some(f=>!docType(f)||f.size>demoFileLimit||!f.size)){toast('Kies ondersteunde bestanden van maximaal 500 kB');return}
+   if(selected.some(f=>!docType(f)||f.size>demoFileLimit||!f.size)){toast('Kies ondersteunde bestanden van maximaal 2 MB');return}
    if(infoBusy){toast('Bestanden worden gelezen');return}infoBusy=true;let docs=clone(t.docs),notes=clone(t.notes);
    try{
     if(existing){const list=kind==='note'?notes:docs;const obj=list.find(x=>x.id===existing.id);Object.assign(obj,{title:title||obj.title,link,body,category,owner});}
@@ -2101,8 +2082,8 @@ function downloadDoc(d){if(!d?.data)return;if(!window.confirm('Dit losse bestand
 function handleAction(b){
  if(!ready||gateBusy)return;
  const t=trip(),a=b.dataset.action,id=b.dataset.id,r=t.records.find(x=>x.id===id);
- if(cloudBusy)return;if(a?.startsWith('cloud-')){cloudRun(a,id,b.dataset.choice);return}
- if(pageNames[a]){if(a==='dossier')infoView='compact';rfEnter(t,a);showPage(a);return}
+ if(cloudBusy)return;if(a?.startsWith('rm215-')&&rm215Action(a,b,t,r))return;if(a?.startsWith('cloud-')){cloudRun(a,id,b.dataset.choice);return}
+ if(pageNames[a]){if(a==='dossier')infoView='timeline';rfEnter(t,a);showPage(a);return}
  if(a.startsWith('flow-')&&rfAction(a,b,t))return;
  if(a.startsWith('occ-')&&rmOccAction(a,b,t))return;
  if(a.startsWith('module-')&&rmModuleAction(a,b,t))return;
@@ -2197,8 +2178,8 @@ function handleAction(b){
  case 'suppress':if(r){r.retired=true;if(r.key&&!t.suppressed.includes(r.key))t.suppressed.push(r.key);change();closeModal();render();toast('Niet meer relevant; historie blijft behouden')}break;
  case 'unretire':if(r){r.retired=false;t.suppressed=t.suppressed.filter(k=>k!==r.key);change();closeModal();render();toast('Opnieuw geactiveerd')}break;
  case 'add-note':noteModal();break;
- case 'edit-note':{const n=t.notes.find(x=>x.id===id);if(n)noteModal(n);break}
- case 'view-note':{const n=t.notes.find(x=>x.id===id);if(n)openModal(n.title,'<p>'+esc(linkName(t,n))+'</p><p class="info-text section-gap">'+esc(n.body)+'</p><div class="dialog-actions">'+btn('Bewerk','edit-note','subtle','data-id="'+esc(n.id)+'"')+btn('Sluiten','close')+'</div>');break}
+ case 'edit-note':{const n=t.notes.find(x=>x.id===id);if(n){if(n.webKind)rm215LinkModal(t,n.link,n);else noteModal(n)}break}
+ case 'view-note':{const n=t.notes.find(x=>x.id===id);if(n)openModal(n.title,'<p>'+esc(linkName(t,n))+'</p><p class="info-text section-gap">'+rm215Linkify(n.body)+'</p><div class="dialog-actions">'+btn('Bewerk','edit-note','subtle','data-id="'+esc(n.id)+'"')+btn('Sluiten','close')+'</div>');break}
  case 'open-doc':openDocFile(t.docs.find(x=>x.id===id));break;
  case 'download-doc':downloadDoc(t.docs.find(x=>x.id===id));break;
  case 'add-doc':docModal();break;
@@ -2210,7 +2191,7 @@ function handleAction(b){
  case 'delete-reference':t.docs=t.docs.filter(x=>x.id!==id||x.type!=='Verwijzing');change();closeModal();render();break;
  case 'add-doc-linked':docModal(null,b.dataset.link);break;
  case 'edit-doc':docModal(t.docs.find(x=>x.id===id));break;
- case 'view-doc':{const d=t.docs.find(x=>x.id===id);if(!d)break;openModal(d.title,'<p>'+esc(linkName(t,d))+'</p>'+(d.fileName&&d.fileName!==d.title?'<p><strong>Bestandsnaam:</strong> '+esc(d.fileName)+'</p>':'')+(d.body?'<p class="info-text">'+esc(d.body)+'</p>':'')+(d.data&&/^data:image\/(png|jpeg);base64,/.test(d.data)?'<img class="doc-preview" alt="Afbeelding bij document" src="'+esc(d.data)+'">':(d.data?'<div class="section-gap">'+(d.type==='PDF'?btn('Toon PDF','open-doc','button','data-id="'+esc(d.id)+'"'):btn('Bewaar / open bestand','download-doc','button','data-id="'+esc(d.id)+'"'))+'</div>':(d.type==='Verwijzing'?'<div class="empty">Verwijzing naar externe beveiligde opslag; geen kopie in Reismanager.</div>':'<div class="empty">Geen lokaal bestand toegevoegd.</div>')))+'<div class="dialog-actions">'+(d.data?btn('Bewaar bestand','download-doc','subtle','data-id="'+esc(d.id)+'"'):'')+btn('Koppelingen beheren','doc-links','subtle','data-id="'+esc(d.id)+'"')+btn('Bewerk',d.type==='Verwijzing'?'edit-reference':'edit-doc','subtle','data-id="'+esc(d.id)+'"')+btn('Sluiten','close')+'</div>');break}
+ case 'view-doc':{const d=t.docs.find(x=>x.id===id);if(!d)break;openModal(d.title,'<p>'+esc(linkName(t,d))+'</p>'+(d.fileName&&d.fileName!==d.title?'<p><strong>Bestandsnaam:</strong> '+esc(d.fileName)+'</p>':'')+(d.body?'<p class="info-text">'+rm215Linkify(d.body)+'</p>':'')+(d.data&&/^data:image\/(png|jpeg);base64,/.test(d.data)?'<img class="doc-preview" alt="Afbeelding bij document" src="'+esc(d.data)+'">':(d.data?'<div class="section-gap">'+(d.type==='PDF'?btn('Toon PDF','open-doc','button','data-id="'+esc(d.id)+'"'):btn('Bewaar / open bestand','download-doc','button','data-id="'+esc(d.id)+'"'))+'</div>':(d.type==='Verwijzing'?'<div class="empty">Verwijzing naar externe beveiligde opslag; geen kopie in Reismanager.</div>':'<div class="empty">Geen lokaal bestand toegevoegd.</div>')))+'<div class="dialog-actions">'+(d.data?btn('Bewaar bestand','download-doc','subtle','data-id="'+esc(d.id)+'"'):'')+btn('Koppelingen beheren','doc-links','subtle','data-id="'+esc(d.id)+'"')+btn('Bewerk',d.type==='Verwijzing'?'edit-reference':'edit-doc','subtle','data-id="'+esc(d.id)+'"')+btn('Sluiten','close')+'</div>');break}
  case 'edit-modules':closeModal();showPage('modules');break;
  case 'new-leg':planModal('leg');break;
  case 'new-stay':planModal('stay');break;
@@ -2253,13 +2234,13 @@ function handleAction(b){
  case 'confirm-restore':commitRestore();break;
  }
 }
-document.addEventListener('click',e=>{if(!ready||gateBusy||cloudBusy)return;const b=e.target.closest('button');if(!b)return;if(b.dataset.nav){e.preventDefault();if(b.dataset.nav==='dossier')infoView='compact';rfEnter(trip(),b.dataset.nav);showPage(b.dataset.nav);return}if(b.dataset.action){e.preventDefault();handleAction(b)}});
+document.addEventListener('click',e=>{if(!ready||gateBusy||cloudBusy)return;const b=e.target.closest('button');if(!b)return;if(b.dataset.nav){e.preventDefault();if(b.dataset.nav==='dossier')infoView='timeline';rfEnter(trip(),b.dataset.nav);showPage(b.dataset.nav);return}if(b.dataset.action){e.preventDefault();handleAction(b)}});
 document.addEventListener('input',e=>{if(!ready||gateBusy)return;const el=e.target,t=trip();if(el.dataset.ctx){let value=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':Number(el.value)):el.value;t[el.dataset.ctx]=value;t.dirty=true;change();const w=$('#dirty-context');if(w)w.hidden=false;refreshChrome();return}if(el.dataset.leg||el.dataset.stay){const collection=el.dataset.leg?t.legs:t.stays,x=collection.find(s=>s.id===(el.dataset.leg||el.dataset.stay));if(x){x[el.dataset.field]=el.value;t.dirty=true;change();const w=$('#dirty-context');if(w)w.hidden=false;refreshChrome()}return}if(el.id==='info-search'){infoQuery=el.value;const pos=el.selectionStart;render();const ne=$('#info-search');ne.focus();try{ne.setSelectionRange(pos,pos)}catch{}return}if(el.id==='pack-search'){const start=el.selectionStart;search=el.value;render();const ne=$('#pack-search');ne.focus();try{ne.setSelectionRange(start,start)}catch{}return}});
 document.addEventListener('change',e=>{if(!ready||gateBusy)return;const el=e.target,t=trip();if(el.dataset?.flowDog){if(rfSetDog(t,el.value)){rfSync(t);change();render()}return}if(el.dataset?.flowTaskAnswer){if(rfSetTaskAnswer(t,el.dataset.flowTaskAnswer,el.value)){change();render()}return}if(el.dataset?.flowChoice){if(rfToggleChoice(t,el.dataset.flowChoice,el.checked)){if(page==='modules')rfState(t).packReady=true;rfSync(t);change();render()}return}if(el.dataset?.flowAnswer){const f=rfState(t),k=el.dataset.flowAnswer;if(RF_ANSWERS.includes(k)&&['yes','no','unknown'].includes(el.value)){f.answers[k]=el.value;if(el.value==='no')f.packOff=f.packOff.filter(x=>x!=='availability:'+k);if(k==='home'&&el.value!=='unknown')t.home=el.value==='no';rfSync(t);change();render()}return}if(el.dataset?.flowModule){rfSetModule(t,el.dataset.flowModule,el.dataset.flowKind,el.checked);change();render();return}if(el.dataset?.flowManageGroup!==undefined){rfManageGroup=el.value;render();return}if(el.dataset?.flowCustom){const m=rmModule(el.dataset.flowCustom);if(m&&!m.flag){let snap=rmModuleSnapshots(t).find(x=>x.id===m.id);if(!snap){snap={...m,selected:false};t.moduleSnapshots=[...rmModuleSnapshots(t),snap]}snap.selected=el.checked;rfState(t).packReady=true;rfSync(t);change();render()}return}if(el.dataset?.reviewChoice){const choice=document.querySelector('#modal-form select[name="'+el.dataset.reviewChoice+'"]');if(choice)choice.value=el.checked?'Toevoegen':'Overslaan';rmReviewUpdate();return}if(el.name?.endsWith('-choice')&&$('#review-selection-count')){rmReviewUpdate();return}if(el.dataset?.occSelect){if(rmToggle(t,el.dataset.occSelect,el.checked)){change();render()}return}if(el.name==='app-theme'){setAppearance(el.value);return}if(el.id==='restore-file'){const f=el.files[0];el.value='';if(f)previewRestore(f);return}if(el.dataset.ctx==='dest'){t.countryCodes=countrySuggestions(t.dest);if(t.flow)rfSync(t);change();const cp=$('.country-panel');if(cp)cp.outerHTML=countryPanel(t);refreshChrome();return}if(el.hasAttribute('data-health-kind')){const m=$('.health-medicine'),v=$('.health-vaccine');if(m)m.hidden=el.value!=='Medicijn';if(v)v.hidden=el.value!=='Inenting';return}if(el.hasAttribute('data-clock')){const v=normalizeClock(el.value);if(v!==null)el.value=v;return}if(el.dataset.planStart){const end=$('#modal-end');if(end){const isStay=el.dataset.planStart==='stay';end.min=earliestEnd(el.value,isStay);end.value=suggestedEnd(el.value,end.value,isStay)}return}if(el.id==='trip-picker'){taskOwner='all';taskFilter='open';taskPhase='Alle fasen';state.active=el.value;dayView='';navGroups.clear();selectionOpen.clear();packOpen.clear();mobileFolds.clear();infoView='compact';compactReferences=false;infoQuery='';infoSort='category';docFilter='all';search='';filter='active';showPage('overview');return}if(el.id==='info-files'){addPendingFiles([...el.files]);el.value='';return}if(el.id==='day-view'){dayView=el.value;render();return}if(el.id==='info-sort'){infoSort=el.value;render();return}if(el.id==='doc-filter'){docFilter=el.value;render();return}if(el.dataset.selectKey){selectRecord(t,el.dataset.selectKey,el.checked);change();render();return}if(el.dataset.selectQty){const r=t.records.find(x=>(x.key||x.id)===el.dataset.selectQty);if(r){const value=el.value===''?null:Math.max(0,Math.min(999,Number(el.value)));if(r.done&&(value===null||value>Number(r.qty)))r.done=false;r.qty=value;r.override=true;if(r.key)delete t.clothesQty[r.key];change();render()}return}if(el.dataset.check){const r=t.records.find(x=>x.id===el.dataset.check);if(r&&!r.retired){setDone(t,r,el.checked);change();render()}return}if(el.dataset.tag){t.activitiesTags=el.checked?[...new Set([...t.activitiesTags,el.dataset.tag])]:t.activitiesTags.filter(x=>x!==el.dataset.tag);t.dirty=true;change();render();return}if(el.dataset.clothes){t.clothesSelected[el.dataset.clothes]=el.checked;const r=t.records.find(x=>x.key===el.dataset.clothes);if(el.checked){t.suppressed=t.suppressed.filter(k=>k!==el.dataset.clothes)}t.dirty=true;if(t.flow)rfSync(t);change();render();return}if(el.dataset.clothesQty){const k=el.dataset.clothesQty;if(el.value==='')delete t.clothesQty[k];else t.clothesQty[k]=Math.max(0,Number(el.value));t.dirty=true;if(t.flow)rfSync(t);change();return}if(el.dataset.bag){const r=t.records.find(x=>x.id===el.dataset.bag);if(r){r.bag=el.value;change();render()}return}if(el.dataset.buy){const b=t.shopping.find(x=>x.id===el.dataset.buy);if(b){b.done=el.checked;change();render()}return}if(el.dataset.ctx&&['context','travel','modules'].includes(page)&&(t.flow||page==='modules'||el.dataset.ctx==='dog')){if(!t.flow)rfState(t);if(el.dataset.ctx==='dog'){rfSetDog(t,el.value)}if(el.dataset.ctx==='wash')rfToggleChoice(t,'occasion:7:4',t.wash==='ja');if(page==='modules')rfState(t).packReady=true;rfSync(t);change();render();return}if(el.dataset.pouch){const r=t.records.find(x=>x.id===el.dataset.pouch);if(r){r.pouch=el.value;r.edited=true;change();render()}return}if(el.id==='travel-profile'){if(chooseTravelProfile(t,el.value)){if(t.flow)rfSync(t);change();render();toast('Profiel gekozen; bekijk de suggesties')}return}if(el.id==='pack-group-select'){group=el.value;render()}if(el.id==='pack-filter'){filter=el.value;render()}if(el.id==='task-filter'){taskFilter=el.value;render()}if(el.id==='task-phase'){taskPhase=el.value;render()}if(el.id==='task-owner'){taskOwner=el.value;render()}});
 // Expand a collapsed optional section if native form validation needs it.
 document.addEventListener('invalid',e=>{if(!$('#overlay').hidden){for(let p=e.target?.closest?.('details');p;p=p.parentElement?.closest?.('details'))p.open=true}},true);
 if(window.visualViewport?.addEventListener){for(const event of ['resize','scroll'])window.visualViewport.addEventListener(event,()=>{if(!$('#overlay').hidden)rfDialogViewport()})}
-document.addEventListener('submit',e=>{if(!ready||gateBusy)return;if(e.target.id==='modal-form'){e.preventDefault();const fd=new FormData(e.target);for(const el of e.target.querySelectorAll('[data-clock]')){const v=normalizeClock(el.value);if(v===null){toast('Vul een geldige tijd in, bijvoorbeeld 2335 of 23:35');el.focus();return}fd.set(el.name,v);el.value=v}modalAction?.(fd)}});
+document.addEventListener('submit',e=>{if(!ready||gateBusy)return;if(e.target.id==='modal-form'){e.preventDefault();const fd=new FormData(e.target);if(e.submitter?.name)fd.set(e.submitter.name,e.submitter.value);for(const el of e.target.querySelectorAll('[data-clock]')){const v=normalizeClock(el.value);if(v===null){toast('Vul een geldige tijd in, bijvoorbeeld 2335 of 23:35');el.focus();return}fd.set(el.name,v);el.value=v}modalAction?.(fd)}});
 document.addEventListener('keydown',e=>{
  if(!ready||cloudBusy||gateBusy)return;
  const scope=focusScope();if(!scope)return;
@@ -2278,6 +2259,312 @@ document.addEventListener('toggle',e=>{if(e.target.dataset?.mobileFold&&e.target
 document.addEventListener('paste',e=>{if(!$('#overlay').hidden&&$('#info-file-list')&&e.clipboardData?.files?.length){e.preventDefault();addPendingFiles([...e.clipboardData.files])}});
 document.addEventListener('dragover',e=>{if(e.target.closest('[data-plan-row]')&&e.dataTransfer.types.includes('application/x-reisplan')){e.preventDefault();e.dataTransfer.dropEffect='move';return}if(e.target.closest('#info-drop')){e.preventDefault();e.dataTransfer.dropEffect='copy';return}if(e.target.closest('[data-drop-kind]')){e.preventDefault();e.dataTransfer.dropEffect='move'}});
 document.addEventListener('drop',e=>{const targetPlan=e.target.closest('[data-plan-row]'),dragged=e.dataTransfer.getData('application/x-reisplan');if(targetPlan&&dragged){e.preventDefault();if(!readDayDraft())return;const t=trip(),rows=dayPlanItems(t,dayDraft.date,dayDraft),i=rows.findIndex(x=>x.id===dragged),j=rows.findIndex(x=>x.id===targetPlan.dataset.planRow);if(i>=0&&j>=0&&rows[i].flex&&i!==j){const [x]=rows.splice(i,1);rows.splice(j,0,x);dayDraft.order=rows.map(x=>x.id);dayPlanModal(t,dayDraft.date,dayDraft)}return}if(e.target.closest('#info-drop')){e.preventDefault();addPendingFiles([...e.dataTransfer.files]);return}const target=e.target.closest('[data-drop-kind]');if(!target)return;e.preventDefault();const t=trip(),r=t.records.find(x=>x.id===e.dataTransfer.getData('text/plain'));if(!r||r.retired)return;const k=target.dataset.dropKind,n=target.dataset.dropName;if(rmPackMove(t,r,k,n)){packOpen.add(k+':'+n);change();render()}});
+// v0.2.15 — travel usage, local occasion associations and single-module application.
+// All new durable state is part of the existing encrypted workspace.
+function rm215OccIndex(t,rows=t.records){
+ const subs=rmSelected(t),ids=new Set(subs.map(s=>s.id)),byName=new Map(),byIdentity=new Map(),result=new Map();
+ const push=(map,k,v)=>{const a=map.get(k)||[];a.push(v);map.set(k,a)};
+ const nameKey=x=>JSON.stringify([rmNorm(x.label),x.owner||'Ikzelf',x.separateId||'']);
+ const idKey=x=>JSON.stringify([rmCatalogId(x),x.owner||'Ikzelf',x.separateId||'']);
+ for(const sub of subs){
+  if(t.flow&&!rfIsDirect(sub)&&t.flow.packOff.includes('occ:'+sub.id))continue;
+  for(const item of sub.items||[]){const pair={id:sub.id,item};push(byName,nameKey(item),pair);if(rmCatalogId(item))push(byIdentity,idKey(item),pair)}
+ }
+ for(const r of rows){
+  if(r.kind!=='item')continue;
+  if(Array.isArray(r.occasionLinks)){result.set(r.id,[...new Set(r.occasionLinks.filter(id=>ids.has(id)))]);continue}
+  const grouped=new Set();
+  for(const {id,item} of [...(byName.get(nameKey(r))||[]),...(rmCatalogId(r)?byIdentity.get(idKey(r))||[]:[])])if(rmExact(r,item))grouped.add(id);
+  for(const source of r.flowSources||[])if(source.startsWith('occ:')&&ids.has(source.slice(4)))grouped.add(source.slice(4));
+  result.set(r.id,[...grouped])
+ }
+ return result
+}
+function rm215OccKey(x){return JSON.stringify([x.id,x.owner||'Ikzelf',x.separateId||''])}
+function rm215Snapshot(t,g,s){
+ const snap=rmSnapshot(g,s);
+ for(const edit of t.occasionItemEdits||[])if(edit.subId===snap.id){
+  snap.items=snap.items.filter(x=>rm215OccKey(x)!==edit.key);
+  if(edit.item)snap.items.push(clone(edit.item))
+ }
+ return snap
+}
+function rm215EditSnapshot(t,sub,old,item){
+ if(item&&sub.items.length>=500&&!old)return false;
+ const commit=(key,value)=>{
+  t.occasionItemEdits=(t.occasionItemEdits||[]).filter(e=>e.subId!==sub.id||e.key!==key);
+  t.occasionItemEdits.push({subId:sub.id,key,item:value?clone(value):null});
+ };
+ if(old){sub.items=sub.items.filter(x=>rm215OccKey(x)!==rm215OccKey(old));commit(rm215OccKey(old),null)}
+ if(item){sub.items=sub.items.filter(x=>rm215OccKey(x)!==rm215OccKey(item));sub.items.push(clone(item));commit(rm215OccKey(item),item)}
+ return true
+}
+function rm215OccTemplate(r){
+ return {id:rmCatalogId(r)||rmItem(r.label,r.owner).id,kind:'item',label:r.label,owner:r.owner||'Ikzelf',cat:r.cat||'Overig',qty:r.qty??null,unit:r.unit||'',pouch:r.pouch||'Niet toegewezen',bag:r.bag||'Niet toegewezen',...(r.separateId?{separateId:r.separateId}:{}),...(r.catalogDistinct?{catalogDistinct:true}:{})}
+}
+function rm215RecordLinks(t,r,ids,keep){
+ const selected=rmSelected(t),next=[...new Set(ids)].filter(id=>selected.some(s=>s.id===id)),previous=rmOccasionIds(t,r);
+ if(selected.some(s=>next.includes(s.id)&&!previous.includes(s.id)&&s.items.length>=500&&!s.items.some(x=>rmExact(r,x))))return false;
+ // Explicit local changes only modify the selected travel copy, not the catalog.
+ const template=rm215OccTemplate(r);
+ if(selected.some(s=>next.includes(s.id)&&!s.items.some(x=>rmExact(r,x))&&s.items.some(x=>x.id===template.id&&x.owner===template.owner)))return false;
+ for(const s of selected){
+  if(previous.includes(s.id)&&!next.includes(s.id)){
+   const matches=s.items.filter(x=>rmExact(r,x));
+   for(const x of matches)rm215EditSnapshot(t,s,x,null)
+  }
+  if(next.includes(s.id)&&!s.items.some(x=>rmExact(r,x)))rm215EditSnapshot(t,s,null,template)
+ }
+ r.occasionLinks=next;r.occasionItemId=template.id;r.edited=true;r.override=true;
+ if(!next.length&&previous.length){r.manualSelected=keep;r.manual=keep;r.retired=!keep;if(!keep&&r.key&&!t.suppressed.includes(r.key))t.suppressed.push(r.key)}
+ if(t.flow)rfSync(t);
+ return true
+}
+function rm215SplitOccasion(t,r,subId){
+ const previous=rmOccasionIds(t,r),sub=rmSelected(t).find(x=>x.id===subId);
+ if(!sub||!previous.includes(subId)||r.retired)return false;
+ const old=sub.items.find(x=>rmExact(r,x));
+ if(!old&&sub.items.length>=500)return false;
+ const remaining=previous.filter(id=>id!==subId),variant='separate:'+uid(),keepOriginal=remaining.length>0||(r.flowSources||[]).some(s=>!s.startsWith('occ:'));
+ const copy=keepOriginal?{...clone(r),id:uid(),key:'manual:'+uid(),done:false,flowSources:[],flowCreated:false,flowAutoRetired:false,manual:true,manualSelected:true,edited:true,override:true,retired:false}:r;
+ delete copy.flowIdentity;copy.separateId=variant;copy.occasionLinks=[subId];copy.occasionItemId=rmCatalogId(r)||rmItem(r.label,r.owner).id;
+ const template={...(old||rm215OccTemplate(copy)),id:copy.occasionItemId,separateId:variant};rm215EditSnapshot(t,sub,old,template);
+ if(keepOriginal){r.occasionLinks=remaining;r.edited=true;r.override=true;t.records.push(copy)}else{if(/^(flow:item:|occasion-item:)/.test(r.key||''))r.key='manual:'+uid();r.edited=true;r.override=true}
+ if(t.flow)rfSync(t);
+ return true
+}
+function rm215OccModal(t,r){
+ if(!r||r.kind!=='item'||r.retired)return;
+ const subs=rmSelected(t),current=rmOccasionIds(t,r),possible=t.records.filter(x=>x.id!==r.id&&!x.retired&&x.kind==='item'&&rmNorm(x.label)===rmNorm(r.label)&&x.owner===r.owner);
+ openModal('Gelegenheden · '+r.label,modalForm('<div class="full-row rm215-choices"><p class="small">Wijzig alleen '+esc(t.name)+'. Vink aan waar ditzelfde Item nodig is.</p>'+(!subs.length?'<p>Kies eerst gelegenheden bij Reiskeuzes.</p>':subs.map(s=>'<label class="rm215-choice"><input type="checkbox" name="occ" value="'+esc(s.id)+'" '+(current.includes(s.id)?'checked':'')+'><span>'+esc(s.name)+'<small>'+esc(s.groupName)+'</small></span></label>').join(''))+'</div>'+(current.length?modalSelect('last','Als alle koppelingen vervallen',['Item behouden','Item verwijderen'],'Item behouden'):'')+(current.length?'<details class="record-options full-row"><summary>Apart meenemen</summary><p class="small">Maak een afzonderlijke paklijstregel voor één gelegenheid. Andere gelegenheden blijven gekoppeld aan het oorspronkelijke Item.</p>'+current.map(id=>btn(subs.find(s=>s.id===id)?.name||id,'rm215-occ-split','rf-link','type="button" data-id="'+esc(r.id)+'" data-value="'+esc(id)+'"')).join('')+'</details>':'')+(possible.length?'<div class="full-row small">Mogelijk dubbel: '+esc(possible.map(x=>[x.label,x.qty??'–',x.unit,effectiveBag(t,x)].filter(Boolean).join(' · ')).join('; '))+'. Niets wordt automatisch samengevoegd.</div>':'')),fd=>{
+  if(!rm215RecordLinks(t,r,fd.getAll('occ'),fd.get('last')!=='Item verwijderen')){toast('Koppeling niet mogelijk: controleer verschillende eenheden of het maximum van 500 Items');return}
+  change();closeModal();render();toast('Gelegenheden voor deze reis bewaard')
+ })
+}
+function rm215ConfirmModule(t,m){
+ const on=m.flag?(m.flag==='base'?t.base!==false:!!t[m.flag]):!!rmModuleSnapshots(t).find(x=>x.id===m.id)?.selected;
+ openModal('Toepassen op '+t.name,'<p><strong>'+esc(m.name)+'</strong> · '+m.items.length+' onderdelen.</p><p>'+(!m.active?'Deze module is uitgeschakeld. De nieuwe kopie levert geen voorstellen op.':!on?'De module wordt ook geselecteerd voor deze reis.':'Alleen deze modulekopie wordt vernieuwd.')+'</p><p class="small">Handmatige aanpassingen, andere modulekopieën en andere reizen blijven behouden. Aantallen kunnen veranderen.</p><div class="dialog-actions">'+btn('Alleen centraal bewaren','close','subtle')+btn('Toepassen','rm215-module-apply','button','data-id="'+esc(m.id)+'"')+'</div>')
+}
+function rm215ApplyModule(t,m){
+ if(!m)return false;
+ const old=rmModuleSnapshots(t),snapshot={...clone(m),selected:m.active!==false};
+ t.moduleSnapshots=[...old.filter(x=>x.id!==m.id),snapshot];
+ if(m.flag&&m.active!==false)t[m.flag]=true;
+ const f=rfState(t),ids=['item','task'].map(k=>k+':legacy:'+ (m.flag||'module:'+m.id));
+ f.singleModules=[...new Set([...(f.singleModules||[]),...ids])];
+ f.packOff=f.packOff.filter(x=>x!==ids[0]);f.taskOff=f.taskOff.filter(x=>x!==ids[1]);
+ rfSync(t);return true
+}
+// Task-owned sub-checklists are separate from task completion and subtask logic.
+function rm215ChecklistMeta(r){const xs=r.checklist||[];return xs.length?xs.filter(x=>x.done).length+'/'+xs.length+' lijst gereed':''}
+function rm215Button(label,action,cls,attrs='',ico=''){return '<button type="button" class="'+cls+'" data-action="'+action+'" '+attrs+'>'+(ico?icon(ico):'')+'<span>'+esc(label)+'</span></button>'}
+function rm215TaskQuick(t,r){if(!r||r.kind!=='task'||r.retired)return '';const key='task:'+r.id,meta=rm215ChecklistMeta(r),count=t.docs.filter(d=>hasDocLink(d,key)).length+t.notes.filter(n=>n.link===key).length;
+ return '<div class="rm215-taskquick">'+rm215Button(meta||'Afvinklijst','rm215-checklist','rf-link','data-id="'+esc(r.id)+'"','check')+rm215Button('Bijlagen'+(count?' · '+count:''),'rm215-information','rf-link','data-link="'+esc(key)+'"','file')+'</div>'
+}
+function rm215Checklist(t,r){
+ if(!r||r.kind!=='task'||r.retired)return;
+ const rows=r.checklist||[];
+ openModal('Afvinklijst · '+r.label,modalForm('<div class="full-row rm215-checklist"><p class="small">'+rows.filter(x=>x.done).length+' van '+rows.length+' gereed · taakstatus staat hier los van</p>'+rows.map(x=>'<div class="rm215-checkrow"><button type="button" class="rm215-checktoggle '+(x.done?'checked':'')+'" aria-pressed="'+!!x.done+'" data-action="rm215-check-toggle" data-id="'+esc(r.id)+'" data-value="'+esc(x.id)+'"><span class="rm215-checkmark">'+(x.done?'✓':'')+'</span><span>'+esc(x.label)+'</span></button>'+btn('✎','rm215-check-edit','rf-link','type="button" data-id="'+esc(r.id)+'" data-value="'+esc(x.id)+'" aria-label="Bewerk '+esc(x.label)+'"')+btn('×','rm215-check-delete','rf-link rf-danger-link','type="button" data-id="'+esc(r.id)+'" data-value="'+esc(x.id)+'" aria-label="Verwijder '+esc(x.label)+'"')+'</div>').join('')+'</div><div class="field full-row"><label>Nieuwe regels (één per regel)</label><textarea rows="2" name="names" maxlength="12000" placeholder="Boodschappen…"></textarea></div>','Toevoegen'),fd=>{
+  const labels=String(fd.get('names')||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(!labels.length||labels.some(x=>x.length>200)||rows.length+labels.length>500){toast('Vul regels in (maximaal 200 tekens, 500 regels)');return}
+  r.checklist=[...rows,...labels.map(label=>({id:uid(),label,done:false}))];r.edited=true;change();render();rm215Checklist(t,r)
+ })
+}
+function rm215EditCheck(t,r,id){const x=r?.checklist?.find(y=>y.id===id);if(!x)return;openModal('Lijstregel bewerken',modalForm(modalField('label','Naam',x.label,'text','required maxlength="200"')),fd=>{const label=String(fd.get('label')||'').trim();if(!label||label.length>200)return;x.label=label;r.edited=true;change();render();rm215Checklist(t,r)})}
+function rm215SafeUrl(input){
+ const value=String(input||'').trim();
+ if(!value||value.length>8192||/[\u0000-\u0020\u007f]/.test(value))return '';
+ try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)&&u.hostname&&!u.username&&!u.password?value:''}catch{return ''}
+}
+function rm215MapsUrl(input){
+ const value=rm215SafeUrl(input);if(!value)return '';
+ const u=new URL(value),h=u.hostname.toLowerCase();
+ return u.protocol==='https:'&&(h==='maps.app.goo.gl'||h==='goo.gl'&&u.pathname.startsWith('/maps')||/^(?:www\.|maps\.)?google\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/.test(h)&&(h.startsWith('maps.')||u.pathname.startsWith('/maps')))?value:''
+}
+function rm215LinkLabel(kind){return ({route:'Maps-route',location:'Locatie',website:'Website'})[kind]||'Link'}
+function rm215Linkify(body){
+ const s=String(body||''),re=/https?:\/\/[^\s<>"']+/gi;let text='',start=0;
+ for(const m of s.matchAll(re)){
+  text+=esc(s.slice(start,m.index));const raw=m[0],url=raw.replace(/[.,;!?]+$/,''),safe=rm215SafeUrl(url);
+  text+=safe?'<a class="rm215-textlink" target="_blank" rel="noopener noreferrer" href="'+esc(safe)+'">'+esc(url)+'</a>'+esc(raw.slice(url.length)):esc(raw);start=m.index+raw.length
+ }
+ return text+esc(s.slice(start))
+}
+function rm215External(url,label,ico='link'){
+ const safe=rm215SafeUrl(url);return safe?'<a class="rm215-action" href="'+esc(safe)+'" target="_blank" rel="noopener noreferrer" title="'+esc(new URL(safe).hostname)+'">'+icon(ico)+'<span>'+esc(label)+'</span></a>':''
+}
+function rm215Navigate(address){const value=String(address||'').trim();if(!value)return '';if(rm215MapsUrl(value))return value;if(/^[a-z][a-z0-9+.-]*:/i.test(value))return '';const url='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(value);return url.length<=2048?url:''}
+function rm215Target(t,key){const all=[...t.legs.map(x=>['leg:'+x.id,x]),...t.stays.map(x=>['stay:'+x.id,x]),...t.activities.map(x=>['activity:'+x.id,x])];return all.find(x=>x[0]===key)?.[1]}
+function rm215LinkModal(t,key='trip',existing=null){
+ const linksHere=links(t);if(!linksHere.some(x=>x[0]===key)){toast('Onderdeel niet meer beschikbaar');return}
+ openModal(existing?'Link bewerken':'Link toevoegen',modalForm(modalSelect('kind','Soort',['Website','Locatie in Google Maps','Google Maps-route'],existing?({website:'Website',location:'Locatie in Google Maps',route:'Google Maps-route'})[existing.webKind]:'Website')+modalField('title','Naam',existing?.title||'','text','required maxlength="100"')+modalField('url','Plak volledige link',existing?.body||'','url','required maxlength="8192"')+'<p class="small full-row">Gebruik geen links met vertrouwelijke codes. Externe informatie wordt alleen bij aantikken geopend.</p>'+(existing?btn('Verwijder link','rm215-link-delete','danger','type="button" data-id="'+esc(existing.id)+'"'):'')),fd=>{
+  const kind=({'Website':'website','Locatie in Google Maps':'location','Google Maps-route':'route'})[fd.get('kind')],url=kind==='website'?rm215SafeUrl(fd.get('url')):rm215MapsUrl(fd.get('url')),title=String(fd.get('title')||'').trim();
+  if(!kind||!url||!title||title.length>100){toast('Vul een geldige web- of Google Maps-link en naam in');return}
+  const note={id:existing?.id||uid(),link:key,title,body:url,webKind:kind,category:categoryForLink(key),owner:existing?.owner||''};
+  if(existing)Object.assign(existing,note);else t.notes.push(note);
+  change();closeModal();render();toast('Link bewaard')
+ })
+}
+function rm215Actions(t,key,address='',phone='',options={}){
+ const x=rm215Target(t,key),notes=t.notes.filter(n=>n.link===key&&n.webKind),direct=notes.filter(n=>n.webKind==='website'?rm215SafeUrl(n.body):rm215MapsUrl(n.body));
+ const nav=(options.noNav?'':rm215Navigate(address)||rm215MapsUrl(x?.mapsLink));
+ const docs=t.docs.filter(d=>hasDocLink(d,key)),plain=t.notes.filter(n=>n.link===key&&!n.webKind);
+ let html=(nav?rm215External(nav,'Navigeer','pin'):'')+(x?.mapsLink&&nav!==x.mapsLink?rm215External(rm215MapsUrl(x.mapsLink),'Maps-locatie','pin'):'')+(x?.routeLink?rm215External(rm215MapsUrl(x.routeLink),'Opgeslagen route','route'):'')+(x?.website?rm215External(x.website,'Website','globe'):'');
+ html+=direct.map(n=>rm215External(n.body,n.title,n.webKind==='website'?'globe':'route')).join('');
+ if(phone)html+='<span class="rm215-phone">'+icon('phone')+phoneLink(phone)+'</span>';
+ if(docs.length===1&&!plain.length){const d=docs[0];html+=rm215Button(d.purpose||d.title,'view-doc','rm215-action','data-id="'+esc(d.id)+'" title="'+esc(d.title)+'"','file')}
+ else if(docs.length||plain.length)html+=rm215Button('Bijlagen · '+(docs.length+plain.length),'rm215-information','rm215-action','data-link="'+esc(key)+'"','file');
+ return html?'<div class="rm215-actions">'+html+'</div>':''
+}
+function rm215Information(t,key){
+ const name=links(t).find(x=>x[0]===key)?.[1];if(!name){toast('Onderdeel niet meer beschikbaar');return}
+ const docs=t.docs.filter(d=>hasDocLink(d,key)),notes=t.notes.filter(n=>n.link===key);
+ openModal('Informatie · '+name,'<div class="rm215-info-tools">'+btn('+ Bijlage','rm215-attach','rf-link','data-link="'+esc(key)+'"')+btn('+ Notitie','rm215-note','rf-link','data-link="'+esc(key)+'"')+btn('+ Link','rm215-link-add','rf-link','data-link="'+esc(key)+'"')+existingDocButton(key)+'</div>'+(!docs.length&&!notes.length?'<p class="small">Nog geen informatie gekoppeld.</p>':'')+docs.map(d=>documentTile(t,d,false,false)).join('')+notes.map(n=>n.webKind?'<div class="rm215-info-link">'+rm215External(n.body,n.title,n.webKind==='website'?'globe':'route')+btn('Bewerk','edit-note','rf-link','data-id="'+esc(n.id)+'"')+'</div>':documentTile(t,n,true,false)).join('')+'<div class="dialog-actions">'+btn('Gereed','close')+'</div>')
+}
+function rm215QuickAttach(t,key,note=false){
+ const name=links(t).find(x=>x[0]===key)?.[1];if(!name)return;pendingFiles=[];
+ openModal(note?'Notitie toevoegen':'Bijlage toevoegen',modalForm(modalField('title','Naam (optioneel)','','text','maxlength="100"')+modalSelect('purpose','Soort informatie',['Bevestiging','Ticket','Menu','Route','Extra informatie'],'Extra informatie')+(note?'<div class="field full-row"><label>Notitie</label><textarea name="body" rows="3" maxlength="10000" required></textarea></div>':planningAttachmentFields(t,''))+'<p class="small full-row">'+esc(name)+' · Geen vertrouwelijke documenten of toegangscodes.</p>'),async fd=>{
+  if(infoBusy)return;const title=String(fd.get('title')||'').trim(),purpose=fd.get('purpose'),body=String(fd.get('body')||'').trim(),files=[...pendingFiles],modal=modalAction;
+  if(note&&!body||!note&&!files.length){toast('Voeg informatie toe');return}
+  if(files.some(f=>!docType(f)||!f.size||f.size>demoFileLimit)){toast('Kies PDF, PNG, JPEG of TXT, maximaal 2 MB per bestand');return}
+  infoBusy=true;
+  try{
+   const added=[];for(const f of files){added.push({id:uid(),title:title&&files.length===1?title:f.name||purpose,fileName:f.name||'',type:docType(f),data:await fileData(f),link:key,category:categoryForLink(key),purpose})}
+   if(modal!==modalAction||trip().id!==t.id)return;
+   if(note)t.notes.push({id:uid(),title:title||purpose,body,link:key,category:categoryForLink(key),purpose});else t.docs.push(...added);
+   const ok=await change();closeModal();render();toast(ok?'Gekoppeld aan '+name:'Niet lokaal bevestigd; exporteer back-up')
+  }catch{toast('Bijlage kon niet worden gelezen')}finally{infoBusy=false}
+ })
+}
+function rm215ActivityModal(a=null,date='',preset=''){
+ const t=trip();pendingFiles=[];
+ const kind=a?.type||preset||'Activiteit';
+ const body=modalField('title','Naam',a?.title||'','text','required maxlength="100"')+modalSelect('type','Soort',['Activiteit','Bezienswaardigheid','Voorstelling','Evenement','Restaurant','Tussenstop','Parkeerplaats','Afspraak','Overig'],kind)+modalField('address','Adres of Maps-link',a?.address||a?.mapsLink||'','text','maxlength="8192"')+modalField('date','Datum (leeg = nog te plannen)',a?.date||date,'date')+modalField('time','Tijd (optioneel)',a?.time||'','time')+modalSelect('timeMode','Tijdtype',['Automatisch','Vast','Flexibel'],a?.timeMode==='flex'?'Flexibel':a?.timeMode==='fixed'?'Vast':'Automatisch')+
+ '<details class="record-options full-row"><summary>Reservering en details</summary><div class="form-grid">'+modalField('place','Plaats',a?.place||'')+modalField('mapsLink','Maps-locatielink',a?.mapsLink||'','url','maxlength="8192"')+modalField('routeLink','Google Maps-route',a?.routeLink||'','url','maxlength="8192"')+modalField('website','Website',a?.website||'','url','maxlength="8192"')+modalField('durationMinutes','Bezoekduur (minuten)',a?.durationMinutes??'','number','min="0" step="1"')+modalField('endTime','Eindtijd lokaal',a?.endTime||'','time')+modalSelect('status','Boekingsstatus',['Onbekend','Voorlopig','Bevestigd'],a?.status||'Voorlopig')+modalField('ref','Boekingsreferentie (niet vertrouwelijk)',a?.ref||'')+bookingFields(a||{})+'<div class="field full-row"><label>Bijzonderheden</label><textarea name="info" rows="3">'+esc(a?.info||'')+'</textarea></div>'+'</div></details><details class="record-options full-row"><summary>Bijlage toevoegen</summary><div class="form-grid">'+planningAttachmentFields(t,a?'activity:'+a.id:'')+'</div></details>'+
+ (a?'<div class="full-row rm215-inline">'+btn('Bijlagen en links','rm215-information','rf-link','type="button" data-link="activity:'+esc(a.id)+'"')+'</div>':'');
+ openModal(a?'Activiteit aanpassen':'Activiteit toevoegen',modalForm(body).replace('class="rm-dialog-form"','class="rm-dialog-form rm215-activityform"'),async fd=>{
+  const x=Object.fromEntries(fd);
+  if(!String(x.title||'').trim()){toast('Vul een naam in');return}
+  const addr=String(x.address||'').trim();if(/^https?:\/\//i.test(addr)){const url=rm215MapsUrl(addr);if(!url){toast('Gebruik bij adres een adres of geldige Google Maps-link');return}x.mapsLink=url;x.address=addr===a?.mapsLink?(a?.address||''):''}
+  for(const k of ['mapsLink','routeLink','website'])if(x[k]&&!(k==='website'?rm215SafeUrl(x[k]):rm215MapsUrl(x[k]))){toast('Ongeldige '+(k==='website'?'website':'Google Maps-link'));return}
+  x.timeMode=x.timeMode==='Flexibel'?'flex':x.timeMode==='Vast'?'fixed':'';
+  if(x.timeMode==='fixed'&&!x.time){toast('Vul een tijd in voor een vaste afspraak, of kies Flexibel');return}
+  if(x.status==='Bevestigd'&&x.time&&x.timeMode==='flex'){toast('Een bevestigde afspraak met ingevulde tijd blijft vast. Kies Vast of verwijder de tijd.');return}
+  if(x.time&&x.endTime&&x.endTime<x.time){toast('Eindtijd ligt vóór de begintijd');return}
+  await savePlanningWithAttachments(t,'activity',a,x)
+ })
+}
+function rm215InvalidateChanged(t,kind,old,next){
+ const keys=kind==='leg'?['start','end','from','fromAddress','to','toAddress','type']:kind==='stay'?['start','end','address','place']:['date','address','place','mapsLink'];
+ if(keys.some(k=>(old[k]||'')!==(next[k]||'')))for(const r of t.routeSegments)if([r.fromEvent,r.toEvent].some(id=>id?.startsWith(kind+':'+old.id+':')))r.needsReview=true
+}
+function rm215MarkRouteOrder(t,d,plan){
+ const rows=dayPlanItems(t,d,plan);
+ for(let i=0;i<rows.length;i++){const r=rows[i].r;if(r&&(r.fromEvent&&rows[i-1]?.id!==r.fromEvent||r.toEvent&&rows[i+1]?.id!==r.toEvent))r.needsReview=true}
+}
+let rm215Reorder=null,rm215Pointer=null;
+function rm215Ordering(t,d){return rm215Reorder?.trip===t.id&&rm215Reorder?.date===d}
+function rm215Move(t,d,id,target){
+ const plan=t.dayPlans?.[d]||{start:'',sameZone:false,order:[]},rows=dayPlanItems(t,d,plan),i=rows.findIndex(x=>x.id===id),j=typeof target==='number'?i+target:rows.findIndex(x=>x.id===target);
+ if(i<0||j<0||j>=rows.length||i===j||!rows[i].flex)return false;
+ const [x]=rows.splice(i,1);rows.splice(j,0,x);t.dayPlans=t.dayPlans||{};t.dayPlans[d]={...plan,order:rows.map(x=>x.id)};rm215MarkRouteOrder(t,d,t.dayPlans[d]);return true
+}
+function rm215MoveDate(t,a){
+ if(!a)return;
+ openModal('Verplaats · '+a.title,modalForm(modalField('date','Nieuwe datum (leeg = nog te plannen)',a.date||'','date')+(a.time?'<p class="small full-row">De ingevoerde tijd blijft '+esc(a.time)+'. Controleer eventuele reserveringen voordat je een andere datum kiest.</p>':'') ,'Verplaatsen'),fd=>{
+  const date=String(fd.get('date')||'');if(date!==a.date){rm215InvalidateChanged(t,'activity',a,{...a,date});a.date=date}
+  change();closeModal();render();toast('Datum gewijzigd; controleer de routes')
+ })
+}
+function rm215EventTone(e){return e.kind==='leg'?'transport':e.kind==='stay'?'stay':e.detail==='Restaurant'?'home':e.detail==='Parkeerplaats'?'transport':e.detail==='Bezienswaardigheid'||e.detail==='Evenement'||e.detail==='Voorstelling'?'clothing':'outdoor'}
+function rm215EventCard(t,e,row=null,d='',idx=-1,total=0){
+ const x=rm215Target(t,e.key)||{},address=eventLocation(e),kind=e.kind,visit=kind==='activity'?(x.visitStatus||'Nog te doen'):'',edit=kind==='activity'?'edit-activity':kind==='leg'?'edit-leg':'edit-stay';
+ const time=row?.flex?(row.begin!==null?'Geschat '+minuteClock(row.begin):x.time?'Flexibel · '+x.time:'Flexibel'):(e.time||'Tijd onbekend');
+ const range=!row?.flex&&e.endTime?' – '+e.endTime:'',tone=rm215EventTone(e),ordering=d&&rm215Ordering(t,d),eid=eventIdentity(e);
+ const status=[e.detail,e.status==='Bevestigd'?'Bevestigd':e.status==='Voorlopig'?'Voorlopig':'',visit!=='Nog te doen'?visit:''].filter(Boolean).join(' · ');
+ const controls=ordering?(row?.flex?'<div class="rm215-order-actions"><button type="button" class="rm215-grip" data-rm215-grip="'+esc(eid)+'" data-date="'+esc(d)+'" aria-label="Sleep '+esc(e.title)+'">☰</button>'+btn('↑','rm215-order-move','rf-link','data-id="'+esc(eid)+'" data-date="'+esc(d)+'" data-delta="-1" '+(idx===0?'disabled':''))+btn('↓','rm215-order-move','rf-link','data-id="'+esc(eid)+'" data-date="'+esc(d)+'" data-delta="1" '+(idx===total-1?'disabled':''))+'</div>':'<small class="rm215-fixed">Vast</small>'):'';
+ return '<article class="rm215-event '+rfTone(tone)+(visit==='Overgeslagen'?' rm215-skipped':'')+'" data-rm215-row="'+esc(eid)+'" data-date="'+esc(d||e.date)+'"><div class="rm215-event-top"><div class="rm215-eventicon">'+icon(typeIcon(e.detail,e.kind))+'</div><div class="rm215-eventcopy"><div class="rm215-eventtime">'+esc(time+range)+(status?' · '+esc(status):'')+'</div><button type="button" class="rm215-eventname" data-action="rm215-event-detail" data-link="'+esc(e.key)+'" data-value="'+esc(eid)+'">'+esc(e.title)+'</button></div>'+controls+(!ordering?btn('···','rm215-event-detail','rm215-more','data-link="'+esc(e.key)+'" data-value="'+esc(eid)+'" aria-label="Details '+esc(e.title)+'"'):'')+'</div>'+
+ (address?'<div class="rm215-address">'+icon('pin')+' '+esc(address)+'</div>':'')+
+ (row?.warning?'<p class="rm215-warning">'+esc(row.warning.startsWith('Geen reistijd')?'Reistijd onbekend':row.warning)+'</p>':'')+
+ (!ordering?rm215Actions(t,e.key,address,e.directPhone||e.bookingPhone):'')+'</article>'
+}
+function rm215EventDetail(t,key,eid){
+ const e=itineraryEvents(t).find(e=>eventIdentity(e)===eid)||itineraryEvents(t).find(e=>e.key===key),x=rm215Target(t,key);if(!e||!x)return;
+ const edit=e.kind==='activity'?'edit-activity':e.kind==='leg'?'edit-leg':'edit-stay',address=eventLocation(e);
+ const date=e.date?formatDate(e.date):'Nog te plannen';
+ openModal(e.title,'<div class="rm215-detail"><p><strong>'+esc(date+(e.time?' · '+e.time:''))+'</strong> · '+esc(e.detail)+'</p>'+(address?'<p>'+esc(address)+'</p>':'')+rm215Actions(t,key,address,e.directPhone||e.bookingPhone)+(e.ref?'<p><strong>Referentie: </strong>'+esc(e.ref)+'</p>':'')+bookingContact(e)+(e.info?'<p class="info-text">'+rm215Linkify(e.info)+'</p>':'')+'<div class="rm215-info-tools">'+btn('Bewerk',edit,'rf-link','data-id="'+esc(e.id)+'"')+btn('+ Bijlage','rm215-attach','rf-link','data-link="'+esc(key)+'"')+btn('+ Link','rm215-link-add','rf-link','data-link="'+esc(key)+'"')+btn('Informatie','rm215-information','rf-link','data-link="'+esc(key)+'"')+(e.kind==='activity'?btn('Andere dag','rm215-move-date','rf-link','data-id="'+esc(e.id)+'"'):'')+'</div>'+(e.kind==='activity'?'<div class="rm215-visit"><strong>Bezoekstatus</strong><div class="rm215-info-tools">'+['Nog te doen','Bezocht','Overgeslagen'].map(v=>btn(v,'rm215-visit','rf-link '+((x.visitStatus||'Nog te doen')===v?'rm215-active':''),'data-id="'+esc(e.id)+'" data-value="'+v+'" aria-pressed="'+((x.visitStatus||'Nog te doen')===v)+'"')).join('')+'</div></div>':'')+((e.kind==='leg'&&e.route||e.kind==='stay'&&e.nights!==null)?'<p class="small">'+esc(e.route||e.nights+' nachten')+'</p>':'')+'</div><div class="dialog-actions">'+btn('Gereed','close')+'</div>')
+}
+function rm215DayRows(t,d){
+ const plan=t.dayPlans?.[d];
+ return calculateDay(t,d,plan||{start:'',sameZone:false,order:[]})
+}
+function rm215RouteLine(t,row,d,i,total){
+ const r=row.r,order=rm215Ordering(t,d);
+ const html='<article class="rm215-transit" data-rm215-row="'+esc(row.id)+'" data-date="'+esc(d)+'"><div class="grow"><strong>'+icon(typeIcon(r.mode))+' '+esc(r.mode==='Niet bepaald'?'Route':r.mode)+' · '+esc(row.title)+'</strong><small>'+esc(planRowLabel(row))+'</small>'+(row.warning?'<p class="rm215-warning">'+esc(row.warning)+'</p>':'')+'</div>';
+ return html+(order?'<div class="rm215-order-actions"><button type="button" class="rm215-grip" data-rm215-grip="'+esc(row.id)+'" data-date="'+esc(d)+'" aria-label="Sleep route">☰</button>'+btn('↑','rm215-order-move','rf-link','data-date="'+esc(d)+'" data-id="'+esc(row.id)+'" data-delta="-1" '+(i===0?'disabled':''))+btn('↓','rm215-order-move','rf-link','data-date="'+esc(d)+'" data-id="'+esc(row.id)+'" data-delta="1" '+(i===total-1?'disabled':''))+'</div>':'<div class="rm215-actions">'+btn('Bewerk','edit-route','rm215-action','data-id="'+esc(r.id)+'"')+rm215External(mapDirections(r.from,r.to,r.mode),'Maps','route')+'</div>')+'</article>'
+}
+function rm215DayCard(t,d,events,open=true){
+ const rows=rm215DayRows(t,d),stays=t.stays.filter(s=>s.start&&s.end&&s.start<d&&s.end>d),legs=t.legs.filter(l=>l.start&&l.end&&l.start<d&&l.end>d),ordering=rm215Ordering(t,d),isToday=page==='today';
+ const names=[...new Set([...rows.filter(x=>x.e).map(x=>x.e.title),...stays.map(x=>x.name||x.type)])],preview=names.slice(0,3).join(' · ')+(names.length>3?' · +'+(names.length-3):'');
+ const context=stays.map(s=>'<div class="rm215-context">'+icon('bed')+'<div><strong>'+esc(s.name||s.type)+'</strong>'+(s.address||s.place?'<small>'+esc(s.address||s.place)+'</small>':'')+rm215Actions(t,'stay:'+s.id,s.address||s.place,s.directPhone||s.bookingPhone)+'</div>'+btn('···','rm215-event-detail','rm215-more','data-link="stay:'+esc(s.id)+'" aria-label="Verblijfdetails"')+'</div>').join('')+legs.map(l=>'<div class="rm215-context">'+icon(typeIcon(l.type))+'<div><strong>'+esc(l.name||l.type)+'</strong>'+rm215Actions(t,'leg:'+l.id,l.toAddress||l.to,l.directPhone||l.bookingPhone)+'</div>'+btn('···','rm215-event-detail','rm215-more','data-link="leg:'+esc(l.id)+'" aria-label="Trajectdetails"')+'</div>').join('');
+ const tools='<div class="rm215-daytools">'+btn(ordering?'Gereed':'+ Activiteit',ordering?'rm215-order-toggle':'day-add-activity','rm215-primary','data-date="'+esc(d)+'"')+(!ordering?rm215Button('Volgorde','rm215-order-toggle','rf-link','data-date="'+esc(d)+'"','route')+rm215Button('Route','rm215-day-route','rf-link','data-date="'+esc(d)+'"','route')+btn('···','rm215-day-options','rf-link','data-date="'+esc(d)+'" aria-label="Dagopties"'):'<small>Sleep of gebruik ↑ ↓. Vaste tijden blijven staan.</small>')+'</div>';
+ const contents='<div class="rm215-daybody">'+(ordering?'':tools+context)+(ordering?tools:'')+rows.map((row,i)=>row.r?rm215RouteLine(t,row,d,i,rows.length):rm215EventCard(t,row.e,row,d,i,rows.length)).join('')+(!rows.length&&!context?'<p class="small rm215-empty">Nog geen geplande momenten.</p>':'')+'</div>';
+ if(isToday)return '<section class="rm215-day">'+contents+'</section>';
+ return '<details class="rm215-day rm215-program-day" '+mobileFoldAttrs(t,'day:'+d,ordering)+'><summary><div><strong>'+esc(formatDate(d))+'</strong><small>'+esc(preview||'Nog niets gepland')+'</small></div><span>'+rows.length+'</span>'+icon('chevron')+'</summary>'+contents+'</details>'
+}
+function rm215Today(t){
+ const selected=selectedDay(t),today=new Date().toLocaleDateString('sv-SE'),date=new Date(selected+'T12:00:00'),label=Number.isNaN(date.getTime())?selected:new Intl.DateTimeFormat('nl-NL',{weekday:'long',day:'numeric',month:'long'}).format(date);
+ const tasks=sortedTasks(t).filter(r=>r.kind==='task'&&!r.retired&&!r.done&&(r.due===selected||!r.due&&r.phase==='Onderweg'));
+ const step=(delta)=>btn(delta===-1?'‹':'›','day-step','rm215-daystep','data-delta="'+delta+'" aria-label="'+(delta===-1?'Vorige dag':'Volgende dag')+'"');
+ return rfHeader('Vandaag','Kies een reisdag. De datum volgt de lokale apparaatdatum; boekingstijden blijven onveranderd.',btn('Reisprogramma','dossier','rf-link'))+'<div class="rm215-datehead">'+step(-1)+'<div><strong>'+esc(label)+'</strong><div class="rm215-dateactions"><input id="day-view" type="date" value="'+esc(selected)+'" aria-label="Reisdag">'+(today!==selected?btn('Vandaag','rm215-today','rf-link'):'')+'</div></div>'+step(1)+'</div>'+rm215DayCard(t,selected,itineraryEvents(t))+ (tasks.length?mobileFold(t,'today:tasks:'+selected,'Nog te regelen',tasks.length+' open',tasks.map(r=>mobileTaskRow(t,r,false,0,true)).join(''),'home-fold',false):'')+quickDocs(t)+(t.activities.some(a=>!a.date)?'<div class="rm215-ideas">'+btn('Nog te plannen · '+t.activities.filter(a=>!a.date).length,'rm215-ideas','rf-link')+'</div>':'')
+}
+function rm215DayRoute(t,d){
+ const rows=rm215DayRows(t,d).filter(x=>x.e),points=rows.map(x=>({id:x.id,label:x.title,address:eventLocation(x.e),skip:t.activities.find(a=>a.id===x.e.id&&x.e.kind==='activity')?.visitStatus==='Overgeslagen'}));
+ const missing=points.filter(p=>!p.address||/^[a-z][a-z0-9+.-]*:\/\//i.test(p.address));
+ openModal('Route · '+formatDate(d),modalForm(modalSelect('mode','Vervoer',['Auto','Lopen','Fiets','Openbaar vervoer'],'Auto')+'<div class="full-row rm215-choices"><p class="small">Kies de locaties in de huidige dagvolgorde. Google Maps ontvangt de adressen pas als je een deel opent.</p>'+points.map(p=>'<label class="rm215-choice"><input type="checkbox" name="point" value="'+esc(p.id)+'" '+(missing.includes(p)?'disabled':p.skip?'':'checked')+'><span>'+esc(p.label)+'<small>'+esc(p.address||'Adres ontbreekt')+(missing.includes(p)?' · niet routeerbaar':'')+'</small></span></label>').join('')+(missing.length?'<label class="rm215-choice"><input type="checkbox" name="skipMissing" required><span>Ik sla de '+missing.length+' niet-routeerbare locaties bewust over.</span></label>':'')+'</div>','Route tonen'),fd=>{
+  if(missing.length&&!fd.get('skipMissing'))return;
+  const chosen=points.filter(p=>fd.getAll('point').includes(p.id)&&!missing.includes(p)).map(p=>p.address),mode=fd.get('mode');
+  if(chosen.length<2){toast('Kies minimaal twee locaties');return}
+  const parts=[];for(let i=0;i<chosen.length-1;i+=4){const part=chosen.slice(i,i+5);parts.push({part,url:mapDirections(part[0],part.at(-1),mode,part.slice(1,-1))})}
+  if(parts.some(p=>!p.url)){toast('Route bevat te lange of onbruikbare adressen');return}
+  openModal('Route vandaag','<p class="small">De volgorde is overgenomen, niet geoptimaliseerd. Controleer de route in Google Maps.</p>'+parts.map((p,i)=>'<div class="rm215-routepart"><strong>'+esc(p.part[0]+' → '+p.part.at(-1))+'</strong>'+rm215External(p.url,'Open route'+(parts.length>1?' · deel '+(i+1):''),'route')+'</div>').join('')+'<div class="dialog-actions">'+btn('Gereed','close')+'</div>')
+ })
+}
+function rm215Action(a,b,t,r){
+ const v=b.dataset.value,d=b.dataset.date,key=b.dataset.link,id=b.dataset.id;
+ switch(a){
+ case 'rm215-module-apply':{const m=rmModule(id);if(rm215ApplyModule(t,m)){change();closeModal();render();toast('Alleen deze modulekopie toegepast op '+t.name)}break}
+ case 'rm215-occ-edit':rm215OccModal(t,r);break;
+ case 'rm215-occ-split':if(r&&rm215SplitOccasion(t,r,v)){change();closeModal();render();toast('Afzonderlijk Item; overige koppelingen behouden')}break;
+ case 'rm215-checklist':rm215Checklist(t,r);break;
+ case 'rm215-check-toggle':{const x=r?.checklist?.find(y=>y.id===v);if(x){x.done=!x.done;r.edited=true;change();render();rm215Checklist(t,r)}break}
+ case 'rm215-check-edit':rm215EditCheck(t,r,v);break;
+ case 'rm215-check-delete':if(r?.checklist?.some(y=>y.id===v)){r.checklist=r.checklist.filter(y=>y.id!==v);r.edited=true;change();render();rm215Checklist(t,r)}break;
+ case 'rm215-information':rm215Information(t,key);break;
+ case 'rm215-attach':rm215QuickAttach(t,key);break;
+ case 'rm215-note':rm215QuickAttach(t,key,true);break;
+ case 'rm215-link-add':rm215LinkModal(t,key);break;
+ case 'rm215-link-delete':if(t.notes.some(n=>n.id===id&&n.webKind)){t.notes=t.notes.filter(n=>n.id!==id);change();closeModal();render();toast('Link verwijderd')}break;
+ case 'rm215-event-detail':rm215EventDetail(t,key,v);break;
+ case 'rm215-visit':{const x=t.activities.find(x=>x.id===id);if(x&&['Nog te doen','Bezocht','Overgeslagen'].includes(v)){x.visitStatus=v;change();render();rm215EventDetail(t,'activity:'+id,'activity:'+id+':activity')}break}
+ case 'rm215-today':dayView=new Date().toLocaleDateString('sv-SE');rm215Reorder=null;render();break;
+ case 'rm215-order-toggle':{const on=rm215Ordering(t,d);rm215Reorder=on?null:{trip:t.id,date:d};if(page==='dossier')mobileFolds.set(JSON.stringify([t.id,page,'day:'+d]),true);render();break}
+ case 'rm215-order-move':if(rm215Move(t,d,id,Number(b.dataset.delta))){change();render()}break;
+ case 'rm215-move-date':rm215MoveDate(t,t.activities.find(a=>a.id===id));break;
+ case 'rm215-day-route':rm215DayRoute(t,d);break;
+ case 'rm215-day-options':openModal('Dagopties · '+formatDate(d),'<div class="rm215-info-tools">'+btn('+ Parkeerplek','day-add-parking','rf-link','data-date="'+esc(d)+'"')+btn('+ Vervoer','day-add-leg','rf-link','data-date="'+esc(d)+'"')+btn('+ Verblijf','day-add-stay','rf-link','data-date="'+esc(d)+'"')+btn('+ Reistijd / route','day-add-route','rf-link','data-date="'+esc(d)+'"')+btn('Dagindeling en tijden','day-plan','rf-link','data-date="'+esc(d)+'"')+'</div><div class="dialog-actions">'+btn('Gereed','close')+'</div>');break;
+ case 'rm215-ideas':openModal('Nog te plannen',t.activities.filter(x=>!x.date).map(x=>'<div class="rm215-idea"><strong>'+esc(x.title)+'</strong>'+btn('Kies dag','rm215-move-date','rf-link','data-id="'+esc(x.id)+'"')+btn('Bewerk','edit-activity','rf-link','data-id="'+esc(x.id)+'"')+'</div>').join('')+'<div class="dialog-actions">'+btn('+ Idee','add-activity','rf-link')+btn('Gereed','close')+'</div>');break;
+ default:return false;
+ }
+ return true
+}
+// Dedicated pointer grip works for touch/mouse without interfering with normal vertical scrolling.
+document.addEventListener('input',e=>{if(e.target.id==='rm215-catalog-search'){const q=rmNorm(e.target.value);document.querySelectorAll('#modal-form .multi-links .link-choice').forEach(x=>x.hidden=!rmNorm(x.textContent).includes(q))}});
+document.addEventListener('pointerdown',e=>{const g=e.target.closest?.('[data-rm215-grip]');if(!g||!e.isPrimary||!ready||!rm215Ordering(trip(),g.dataset.date))return;rm215Pointer={id:e.pointerId,item:g.dataset.rm215Grip,date:g.dataset.date,startY:e.clientY,grip:g};try{g.setPointerCapture(e.pointerId)}catch{}});
+document.addEventListener('pointermove',e=>{const p=rm215Pointer;if(!p||e.pointerId!==p.id)return;if(Math.abs(e.clientY-p.startY)>8){p.target=document.elementFromPoint?.(e.clientX,e.clientY)?.closest?.('[data-rm215-row]');if(p.target&&p.target.dataset.date!==p.date)p.target=null;if(e.cancelable)e.preventDefault()}},{passive:false});
+document.addEventListener('pointercancel',()=>{rm215Pointer=null});
+document.addEventListener('pointerup',e=>{const p=rm215Pointer;rm215Pointer=null;if(!p||p.id!==e.pointerId||!p.target)return;const t=trip();if(rm215Ordering(t,p.date)&&rm215Move(t,p.date,p.item,p.target.dataset.rm215Row)){change();render()}});
+
 boot();
 
 window.addEventListener('online',()=>{if(!ready)return;state.offline=false;cloudVerified=false;updateStatus()});window.addEventListener('offline',()=>{if(!ready)return;state.offline=true;cloudVerified=false;updateStatus()});

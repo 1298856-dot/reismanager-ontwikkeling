@@ -1959,3 +1959,102 @@ input[type="date"]::-webkit-date-and-time-value,input[type="datetime-local"]::-w
 
 .rm216-subnav .ui-icon{display:none}
 .rm216-subnav .with-icon{display:block}
+
+/* 0.2.17 — compact controls, explicit contrast, no overflow */
+:root{--rm217-purple:#5935a6;--rm217-purple-edge:#3f2086}
+.rm216-tab.active,.rm217-inline.active{background:#5935a6!important;color:#fff!important;border-color:#5935a6!important}
+.rm216-subnav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;border:0}
+.rm216-subnav .rm216-tab{font-size:clamp(.87rem,3.6vw,1.05rem);white-space:nowrap;min-width:0;overflow-wrap:normal;padding:5px 2px;min-height:44px;border-radius:7px;font-weight:700}
+.rm217-location{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(64px,.4fr);gap:8px;align-items:end}
+.rm217-location label,.rm217-date label,.rm217-extra label{display:grid;gap:4px;min-width:0;font-size:1rem}
+.rm217-location input,.rm217-date input,.rm217-extra select,.rm217-import input,.rm217-import textarea{min-width:0;max-width:100%;box-sizing:border-box;width:100%;font-size:1rem}
+.rm217-date{display:flex;gap:7px;align-items:end;flex-wrap:wrap}.rm217-date label{flex:1 1 130px}.rm217-date button{flex:0 1 auto;min-height:44px}
+.rm217-interests{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:6px}
+.rm217-interest{display:flex;align-items:center;gap:6px;min-width:0;min-height:44px;text-align:left;padding:7px;border:2px solid transparent;border-radius:7px;color:#fff!important;background:#334155;font-size:.97rem;line-height:1.2;font-weight:690;white-space:normal;overflow-wrap:normal}
+.rm217-interest span:first-of-type{flex:1;min-width:0}
+.rm217-interest .ui-icon{width:23px;height:23px;flex:0 0 23px}
+.rm217-interest.chosen{outline:2px solid var(--ink);outline-offset:1px;border-color:#fff;box-shadow:inset 0 0 0 1px #111}
+.rm217-interest:not(.chosen){opacity:1}
+.rm217-interest.heritage,.rm216-icon.heritage{background:#254e89}
+.rm217-interest.culture,.rm216-icon.culture{background:#803856}
+.rm217-interest.nature,.rm216-icon.nature{background:#246244}
+.rm217-interest.garden,.rm216-icon.garden{background:#387329}
+.rm217-interest.scenery,.rm216-icon.scenery{background:#11647a}
+.rm217-interest.activity,.rm216-icon.activity{background:#a04a0a}
+.rm217-interest.event,.rm216-icon.event{background:#6939a7}
+.rm217-interest.food,.rm216-icon.food{background:#98401e}
+.rm217-interest.walk,.rm216-icon.walk{background:#295d25}
+.rm217-interest.town,.rm216-icon.town{background:#365179}
+.rm217-interest.shop,.rm216-icon.shop{background:#7c3d6a}
+.rm217-options{padding:6px 0}.rm217-options summary{cursor:pointer;font-weight:700;padding:8px 0}
+.rm217-extra{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rm217-check{display:flex!important;align-items:center;gap:8px;min-height:40px;font-weight:650}
+.rm217-check input{width:22px;height:22px;flex:0 0 22px}
+.rm217-searchactions,.rm217-resulttools,.rm217-cardactions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.rm217-searchactions button{min-height:44px;font-size:1rem;flex:1 1 130px}
+.rm217-searchactions .button,.rm217-pick.chosen{background:#5935a6;color:white}
+.rm217-note{font-size:.95rem;line-height:1.35;color:var(--ink);margin:6px 0;overflow-wrap:anywhere}
+.rm217-result{display:grid;grid-template-columns:minmax(120px,25%) minmax(0,1fr);align-items:start;gap:12px;padding:10px;margin-bottom:9px}
+.rm217-resultbody{min-width:0;display:grid;gap:6px}
+.rm217-photo,.rm217-photo-placeholder{min-width:0;margin:0;border-radius:8px;overflow:hidden;background:var(--surface);border:1px solid var(--line);text-align:center}
+.rm217-photo img{display:block;width:100%;height:130px;object-fit:cover}
+.rm217-photo img[hidden]{display:none}
+.rm217-photo figcaption{font-size:.8rem;padding:4px;overflow-wrap:anywhere;line-height:1.3}
+.rm217-photo-placeholder{display:flex;min-height:100px;flex-direction:column;justify-content:center;align-items:center;gap:5px;padding:8px;font-size:.9rem;color:var(--ink)}
+.rm217-category{display:flex!important;align-items:center;gap:7px}
+.rm217-category .rm216-icon{width:35px;height:35px;color:#fff;flex:0 0 35px}
+.rm217-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:5px;font-size:.98rem;line-height:1.25;overflow-wrap:anywhere}
+.rm217-facts span{padding:6px;background:var(--surface);border-radius:5px;color:var(--ink)}
+.rm217-cardactions button,.rm217-resulttools button{min-height:44px;font-size:.95rem}
+.rm217-pick{border:1px solid var(--control-border);border-radius:7px;background:var(--paper);color:var(--ink);padding:7px 10px;font-weight:750}
+.rm217-inline{min-height:44px;border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:var(--paper);color:var(--ink)}
+.rm217-preview p{margin:6px 0;overflow-wrap:anywhere}
+.rm217-import{display:grid;gap:7px;min-width:0}
+.rm217-import p{margin:0}
+.rm217-import input[type=file]{min-height:44px;overflow:hidden}
+.rm215-daytools button{overflow-wrap:normal;white-space:normal;min-width:0}
+.mobile-nav [data-quick="discover"] .rm-nav-label{font-size:inherit;letter-spacing:0;white-space:nowrap}
+@media(max-width:700px){
+ .rm217-location{grid-template-columns:minmax(0,1fr) minmax(70px,.44fr)}
+ .rm217-location label:nth-child(1){grid-column:1/-1}
+ .rm217-date input[type=date]{min-width:0;max-width:100%;width:100%;appearance:none;-webkit-appearance:none}
+ .rm217-interests{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rm217-interest{font-size:.96rem;padding:7px 5px}
+ .rm217-interest span{overflow-wrap:anywhere}
+ .rm217-result{grid-template-columns:minmax(0,1fr);gap:8px;padding:8px}
+ .rm217-photo img{height:clamp(110px,38vw,190px)}
+ .rm217-photo-placeholder{min-height:52px;flex-direction:row;padding:6px}
+ .rm217-resultbody .rm216-cardbody strong{font-size:1.15rem}
+ .rm217-resultbody .rm216-cardbody p,.rm217-resultbody .rm216-cardbody span{font-size:1rem}
+ .rm217-cardactions{gap:4px}
+ .rm217-cardactions button{padding:5px 7px;flex:0 1 auto}
+ .rm216-subnav .rm216-tab{font-size:clamp(.76rem,3.6vw,1rem)}
+ .rm215-program-day summary{min-width:0}
+ .mobile-nav .rm-nav-label{white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;font-size:clamp(.74rem,3.6vw,.97rem)!important}
+ .mobile-nav .rm-nav-icon{max-width:100%}
+}
+
+/* Dense mobile result row, readable text, full-width actions/facts. */
+.rm217-photo-placeholder .rm215-action{font-size:.82rem}
+.rm216-detail .rm217-photo img{height:clamp(160px,45vw,300px)}
+.rm216-pin.heritage{background:#254e89}.rm216-pin.culture{background:#803856}.rm216-pin.nature{background:#246244}.rm216-pin.garden{background:#387329}.rm216-pin.scenery{background:#11647a}.rm216-pin.activity{background:#a04a0a}.rm216-pin.event{background:#6939a7}.rm216-pin.food{background:#98401e}.rm216-pin.walk{background:#295d25}.rm216-pin.town{background:#365179}.rm216-pin.shop{background:#7c3d6a}
+.rm216-pin.chosen{outline:3px solid var(--ink);outline-offset:2px}
+@media(max-width:700px){
+ .rm217-result{grid-template-columns:minmax(82px,28%) minmax(0,1fr);gap:7px}
+ .rm217-resultbody{display:contents}
+ .rm217-result>.rm216-cardbody,.rm217-resultbody>.rm216-cardbody{grid-column:2;grid-row:1}
+ .rm217-resultbody>.rm217-facts,.rm217-resultbody>small,.rm217-resultbody>.rm217-cardactions{grid-column:1/-1}
+ .rm217-result .rm217-photo img{height:106px}
+ .rm217-result .rm217-photo-placeholder{flex-direction:column;min-height:106px;font-size:.82rem}
+ .rm217-result .rm217-photo figcaption{font-size:.72rem}
+ .rm217-result .rm217-facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+ .rm217-cardactions{justify-content:flex-start}
+ .rm216-subnav .rm216-tab{font-size:clamp(.82rem,3.8vw,1.03rem)}
+}
+
+.rm215-program-day>summary{background:#2c5276;color:#fff;border-radius:9px 9px 0 0}
+.rm215-program-day>summary small,.rm215-program-day>summary .ui-icon{color:#fff}
+.rm215-program-day:not([open])>summary{border-radius:9px}
+[data-page=dossier] .toolbar{display:flex;flex-wrap:wrap;gap:6px}
+[data-page=dossier] .toolbar button{min-width:0;flex:0 1 auto;min-height:44px;white-space:nowrap;padding:6px 10px}
+.rm217-note button{font-size:.96rem;min-height:44px}

@@ -1,5 +1,5 @@
 "use strict";
-const DEV_VERSION='0.2.16';
+const DEV_VERSION='0.2.17';
 // Device-only display preference; does not enter the travel vault, backups or Google sync.
 const APPEARANCE_KEY='reismanager-appearance-v1';
 const APPEARANCE_MODES=['light','dark','system'];
@@ -1208,7 +1208,7 @@ function change(){state.updated=true;if(!cloudConflict)cloudMessage='';return sa
 // The optional refresh capability is only held in service-worker RAM; sessionStorage
 // contains a random tab token and expiry, never a passphrase or decrypted key.
 const RM_SESSION_TOKEN='rm-refresh-token-v1';
-let rmSession=null,rmLastTouch=0,rmLastActivity=0,rmIdleMinutes=0,rmAutoLockPending=false;
+let rmRefreshFailure='',rmSession=null,rmLastTouch=0,rmLastActivity=0,rmIdleMinutes=0,rmAutoLockPending=false;
 function rmStoredSession(){try{const x=JSON.parse(sessionStorage.getItem(RM_SESSION_TOKEN));return x&&/^[a-f0-9]{64}$/.test(x.token)&&Number.isFinite(x.expires)?x:null}catch{return null}}
 function rmStoreSession(x){try{if(x)sessionStorage.setItem(RM_SESSION_TOKEN,JSON.stringify(x));else sessionStorage.removeItem(RM_SESSION_TOKEN);return true}catch{return false}}
 async function rmWorkerMessage(action,token,extra={}){
@@ -1219,9 +1219,14 @@ async function rmRemember(minutes){
  rmIdleMinutes=minutes;rmLastActivity=Date.now();
  if(![5,15,30].includes(minutes)||!db?.refreshCapability)return false;
  const bytes=crypto.getRandomValues(new Uint8Array(32)),token=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
- const result=await rmWorkerMessage('store',token,{minutes,capability:db.refreshCapability()});
- if(!result)return false;
- rmSession={token,expires:result.expires,minutes};if(!rmStoreSession(rmSession)){await rmWorkerMessage('forget',token);rmSession=null;return false}return true
+ const sw=navigator.serviceWorker;
+ if(!sw?.controller&&sw?.addEventListener){
+   await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);sw.removeEventListener?.('controllerchange',done);resolve()};sw.addEventListener('controllerchange',done,{once:true});timer=setTimeout(done,1800);if(sw.controller)done()});
+ }
+ let result=await rmWorkerMessage('store',token,{minutes,capability:db.refreshCapability()});
+ if(!result&&sw?.controller)result=await rmWorkerMessage('store',token,{minutes,capability:db.refreshCapability()});
+ if(!result){rmRefreshFailure=sw?.controller?'Sessie niet bevestigd':'Offline-app nog niet actief';return false;}
+ rmSession={token,expires:result.expires,minutes};if(!rmStoreSession(rmSession)){await rmWorkerMessage('forget',token);rmRefreshFailure='Browseropslag niet beschikbaar';rmSession=null;return false}return true
 }
 async function rmForget(){
  const old=rmSession||rmStoredSession();rmSession=null;rmIdleMinutes=0;rmStoreSession(null);
@@ -1285,7 +1290,7 @@ function gateForm(exists){
      const remember=exists&&fields.get('remember')==='on',minutes=Number(fields.get('idle'));
      f.reset();
      await activateWorkspace(loaded);
-     if(remember){const ok=await rmRemember(minutes);if(!ok)toast('Tijdelijke refreshsessie niet beschikbaar; bij herladen wachtzin nodig.')}
+     if(remember){const ok=await rmRemember(minutes);if(!ok)toast((rmRefreshFailure||'Tijdelijke sessie niet beschikbaar')+'. Bij herladen wachtzin nodig.')}
    }catch(err){
      ReisSecure.lock();$('#vault-phrase').value='';if($('#vault-repeat'))$('#vault-repeat').value='';
      $('#vault-status').textContent='Kluis niet geopend: '+err.message+'. Bestaande gegevens niet bewust vervangen.';
@@ -1436,7 +1441,7 @@ function refreshChrome(){
  const brand=$('.mobile-brand');if(brand){brand.textContent=trip().name;brand.title=trip().name;brand.setAttribute?.('aria-label','Actieve reis: '+trip().name+'; wissel van reis');}
  updateStatus();
  const quick=['today','tasks','pack','discover'];
- $('#mobile-nav').innerHTML=[['today','Vandaag'],['tasks','Taken'],['pack','Paklijst'],['discover','Ontdekken'],['more','Meer']].map(([id,l])=>'<button data-quick="'+id+'" aria-label="'+(id==='safety'?'Veiligheid':l)+'" class="'+((id==='more'?!quick.some(activeNav):activeNav(id))?'active':'')+'" '+(id==='more'?'data-action="menu" aria-controls="sidebar" aria-expanded="'+menuOpen+'"':'data-nav="'+id+'" '+(activeNav(id)?'aria-current="page"':''))+'><span class="rm-nav-tile">'+icon(PAGE_ICONS[id])+'</span><span class="rm-nav-label">'+l+'</span></button>').join('');
+ $('#mobile-nav').innerHTML=[['today','Vandaag'],['tasks','Taken'],['pack','Paklijst'],['discover','Ontdek'],['more','Meer']].map(([id,l])=>'<button data-quick="'+id+'" aria-label="'+(id==='safety'?'Veiligheid':l)+'" class="'+((id==='more'?!quick.some(activeNav):activeNav(id))?'active':'')+'" '+(id==='more'?'data-action="menu" aria-controls="sidebar" aria-expanded="'+menuOpen+'"':'data-nav="'+id+'" '+(activeNav(id)?'aria-current="page"':''))+'><span class="rm-nav-tile">'+icon(PAGE_ICONS[id])+'</span><span class="rm-nav-label">'+l+'</span></button>').join('');
  updateMenuChrome();
 }
 function basicTaskRow(r,short=false){return '<div class="task-row '+(r.done?'done':'')+'"><input class="check" type="checkbox" data-check="'+esc(r.id)+'" aria-label="'+esc(r.label)+'" '+(r.done?'checked':'')+' '+(r.retired?'disabled':'')+'><div class="grow"><div class="row-title">'+esc(r.label)+'</div><small>'+esc(r.phase||'Voor vertrek')+(r.due?' · '+esc(formatDate(r.due))+(r.dueTime?' '+esc(r.dueTime):''):'')+' · '+esc(ownerName(trip(),r.owner))+(r.taskStatus&&r.taskStatus!=='Niet nodig'?' · '+esc(r.taskStatus):'')+'</small></div>'+(!short?'<div class="row-actions">'+btn('ⓘ','reason','icon-button','data-id="'+esc(r.id)+'" aria-label="Reden bekijken"')+btn('···','edit-record','icon-button','data-id="'+esc(r.id)+'" aria-label="Taak aanpassen"')+'</div>':'')+'</div>'}
@@ -1564,7 +1569,7 @@ function dossier(t){
  const general=t.docs.filter(x=>hasDocLink(x,'trip')).length+t.notes.filter(x=>x.link==='trip').length;
  return header('Reisprogramma','Chronologisch overzicht met boekingsdetails en gekoppelde informatie. Tijden zijn lokaal ingevoerd; afstanden worden niet automatisch berekend.',btn('Vandaag','today','subtle')+btn('+ Activiteit','add-activity','rf-link'))+rm216Nav(t,'dossier')+
  (t.activities.some(a=>!a.date)?'<p class="small">Nog te plannen: '+t.activities.filter(a=>!a.date).length+'</p>':'')+
- '<p class="small program-caveat">Tijden lokaal; afstanden niet automatisch berekend.</p><div class="toolbar">'+btn('Afdrukweergave','info-compact','subtle')+btn('Afdrukken / PDF','print-itinerary','subtle')+'</div><div class="day-list">'+dates.map(d=>dayCard(t,d,events)).join('')+'</div>'+
+ '<p class="small program-caveat">Tijden lokaal; afstanden niet automatisch berekend.</p><div class="toolbar">'+btn('Voorbeeld','info-compact','subtle')+btn('PDF / print','print-itinerary','subtle')+'</div><div class="day-list">'+dates.map(d=>dayCard(t,d,events)).join('')+'</div>'+
  (truncated?'<p class="warning-box">Voor deze lange reis worden maximaal 366 opeenvolgende reisdagen getoond, plus alle expliciet geplande data.</p>':'')+
  (undated.length?'<section class="card section-gap"><h2>Nog te plannen</h2>'+undated.map(e=>eventCard(t,e)).join('')+'</section>':'')+
  (!dates.length&&!undated.length?'<div class="empty card">Voeg vervoer, verblijven of activiteiten toe aan de planning.</div>':'')+
@@ -2083,7 +2088,7 @@ function downloadDoc(d){if(!d?.data)return;if(!window.confirm('Dit losse bestand
 function handleAction(b){
  if(!ready||gateBusy)return;
  const t=trip(),a=b.dataset.action,id=b.dataset.id,r=t.records.find(x=>x.id===id);
- if(cloudBusy)return;if(a?.startsWith('rm216-')&&rm216Action(a,b,t))return;if(a?.startsWith('rm215-')&&rm215Action(a,b,t,r))return;if(a?.startsWith('cloud-')){cloudRun(a,id,b.dataset.choice);return}
+ if(cloudBusy)return;if((a?.startsWith('rm216-')||a?.startsWith('rm217-'))&&rm216Action(a,b,t))return;if(a?.startsWith('rm215-')&&rm215Action(a,b,t,r))return;if(a?.startsWith('cloud-')){cloudRun(a,id,b.dataset.choice);return}
  if(pageNames[a]){if(a==='dossier')infoView='timeline';rfEnter(t,a);showPage(a);return}
  if(a.startsWith('flow-')&&rfAction(a,b,t))return;
  if(a.startsWith('occ-')&&rmOccAction(a,b,t))return;
@@ -2474,8 +2479,11 @@ function rm215Move(t,d,id,target){
 function rm215MoveDate(t,a){
  if(!a)return;
  openModal('Verplaats · '+a.title,modalForm(modalField('date','Nieuwe datum',a.date||'','date','required')+(a.time?'<p class="small full-row">De ingevoerde tijd blijft '+esc(a.time)+'. Controleer eventuele reserveringen voordat je een andere datum kiest.</p>':'') ,'Verplaatsen'),fd=>{
-  const date=String(fd.get('date')||'');if(!rm216Date(date)){toast('Kies een datum of gebruik Terug naar Inplanlijst.');return}if(date!==a.date){rm215InvalidateChanged(t,'activity',a,{...a,date});a.date=date}
-  change();closeModal();render();toast('Datum gewijzigd; controleer de routes')
+  const date=String(fd.get('date')||'');if(!rm216Date(date)){toast('Kies een datum of gebruik Terug naar Inplanlijst.');return}
+  if(t.start&&date<t.start||t.end&&date>t.end){toast('Kies een datum binnen de reis.');return}
+  const finish=()=>{if(date!==a.date){rm215InvalidateChanged(t,'activity',a,{...a,date});a.date=date}change();closeModal();render();toast('Datum gewijzigd; controleer de routes')};
+  const issues=date!==a.date&&(a.discovery||a.time||a.ref)?rm217PlanIssues(a,date):[];
+  if(issues.length)openModal('Controle nieuwe dag',modalForm('<div class="full-row"><p>'+esc(issues.join(' · '))+'</p><label class="rm217-check"><input type="checkbox" name="confirm" required> Ik verplaats bewust; reserveringen worden niet gewijzigd.</label></div>','Verplaatsen'),confirm=>{if(confirm.get('confirm'))finish()});else finish()
  })
 }
 function rm215EventTone(e){return e.kind==='leg'?'transport':e.kind==='stay'?'stay':e.detail==='Restaurant'?'home':e.detail==='Parkeerplaats'?'transport':e.detail==='Bezienswaardigheid'||e.detail==='Evenement'||e.detail==='Voorstelling'?'clothing':'outdoor'}
@@ -2494,7 +2502,7 @@ function rm215EventDetail(t,key,eid){
  const e=itineraryEvents(t).find(e=>eventIdentity(e)===eid)||itineraryEvents(t).find(e=>e.key===key),x=rm215Target(t,key);if(!e||!x)return;
  const edit=e.kind==='activity'?'edit-activity':e.kind==='leg'?'edit-leg':'edit-stay',address=eventLocation(e);
  const date=e.date?formatDate(e.date):'Nog te plannen';
- openModal(e.title,'<div class="rm215-detail"><p><strong>'+esc(date+(e.time?' · '+e.time:''))+'</strong> · '+esc(e.detail)+'</p>'+(address?'<p>'+esc(address)+'</p>':'')+rm215Actions(t,key,address,e.directPhone||e.bookingPhone)+(e.ref?'<p><strong>Referentie: </strong>'+esc(e.ref)+'</p>':'')+bookingContact(e)+(e.info?'<p class="info-text">'+rm215Linkify(e.info)+'</p>':'')+(x.discovery?'<details class="rm216-detail"><summary>Bezoekinformatie & bronnen</summary>'+rm216Facts(x.discovery)+rm216SourceLines(x.discovery)+(x.discovery.why?'<p>'+esc(x.discovery.why)+'</p>':'')+'<p class="small">Controleer informatie voor de actuele bezoekdatum.</p></details>':'')+'<div class="rm215-info-tools">'+btn('Bewerk',edit,'rf-link','data-id="'+esc(e.id)+'"')+btn('+ Bijlage','rm215-attach','rf-link','data-link="'+esc(key)+'"')+btn('+ Link','rm215-link-add','rf-link','data-link="'+esc(key)+'"')+btn('Informatie','rm215-information','rf-link','data-link="'+esc(key)+'"')+(e.kind==='activity'?(e.date?btn('Andere dag','rm215-move-date','rf-link','data-id="'+esc(e.id)+'"')+btn('Terug naar Inplanlijst','rm216-unplan','rf-link','data-id="'+esc(e.id)+'"'):btn('Inplannen','rm216-plan-one','rf-link','data-id="'+esc(e.id)+'"'))+btn('Verwijder uit reis','rm216-delete-one','rf-link','data-id="'+esc(e.id)+'"'):'')+'</div>'+(e.kind==='activity'?'<div class="rm215-visit"><strong>Bezoekstatus</strong><div class="rm215-info-tools">'+['Nog te doen','Bezocht','Overgeslagen'].map(v=>btn(v,'rm215-visit','rf-link '+((x.visitStatus||'Nog te doen')===v?'rm215-active':''),'data-id="'+esc(e.id)+'" data-value="'+v+'" aria-pressed="'+((x.visitStatus||'Nog te doen')===v)+'"')).join('')+'</div></div>':'')+((e.kind==='leg'&&e.route||e.kind==='stay'&&e.nights!==null)?'<p class="small">'+esc(e.route||e.nights+' nachten')+'</p>':'')+'</div><div class="dialog-actions">'+btn('Gereed','close')+'</div>')
+ openModal(e.title,'<div class="rm215-detail"><p><strong>'+esc(date+(e.time?' · '+e.time:''))+'</strong> · '+esc(e.detail)+'</p>'+(address?'<p>'+esc(address)+'</p>':'')+rm215Actions(t,key,address,e.directPhone||e.bookingPhone)+(e.ref?'<p><strong>Referentie: </strong>'+esc(e.ref)+'</p>':'')+bookingContact(e)+(e.info?'<p class="info-text">'+rm215Linkify(e.info)+'</p>':'')+(e.kind==='activity'?(x.discovery?.photo||x.discoveryPhoto?rm217Image(x.discovery||{name:x.title,photo:x.discoveryPhoto,category:'scenery'},rm216View(t)):'')+((x.discovery?.photo||x.discoveryPhoto)&&!rm216View(t).photos?btn('Foto tonen','rm217-saved-photos','rf-link','data-id="'+esc(x.id)+'"'):'')+btn(x.discovery?.photo||x.discoveryPhoto?'Foto wijzigen':'Foto toevoegen','rm217-saved-photo','rf-link','data-id="'+esc(x.id)+'"'):'')+(x.discovery?'<details class="rm216-detail"><summary>Bezoekinformatie & bronnen</summary>'+rm216Facts(x.discovery)+rm216SourceLines(x.discovery)+(x.discovery.why?'<p>'+esc(x.discovery.why)+'</p>':'')+'<p class="small">Controleer informatie voor de actuele bezoekdatum.</p></details>':'')+'<div class="rm215-info-tools">'+btn('Bewerk',edit,'rf-link','data-id="'+esc(e.id)+'"')+btn('+ Bijlage','rm215-attach','rf-link','data-link="'+esc(key)+'"')+btn('+ Link','rm215-link-add','rf-link','data-link="'+esc(key)+'"')+btn('Informatie','rm215-information','rf-link','data-link="'+esc(key)+'"')+(e.kind==='activity'?(e.date?btn('Andere dag','rm215-move-date','rf-link','data-id="'+esc(e.id)+'"')+btn('Terug naar Inplanlijst','rm216-unplan','rf-link','data-id="'+esc(e.id)+'"'):btn('Inplannen','rm216-plan-one','rf-link','data-id="'+esc(e.id)+'"'))+btn('Verwijder uit reis','rm216-delete-one','rf-link','data-id="'+esc(e.id)+'"'):'')+'</div>'+(e.kind==='activity'?'<div class="rm215-visit"><strong>Bezoekstatus</strong><div class="rm215-info-tools">'+['Nog te doen','Bezocht','Overgeslagen'].map(v=>btn(v,'rm215-visit','rf-link '+((x.visitStatus||'Nog te doen')===v?'rm215-active':''),'data-id="'+esc(e.id)+'" data-value="'+v+'" aria-pressed="'+((x.visitStatus||'Nog te doen')===v)+'"')).join('')+'</div></div>':'')+((e.kind==='leg'&&e.route||e.kind==='stay'&&e.nights!==null)?'<p class="small">'+esc(e.route||e.nights+' nachten')+'</p>':'')+'</div><div class="dialog-actions">'+btn('Gereed','close')+'</div>')
 }
 function rm215DayRows(t,d){
  const plan=t.dayPlans?.[d];
@@ -2509,8 +2517,9 @@ function rm215DayCard(t,d,events,open=true){
  const rows=rm215DayRows(t,d),stays=t.stays.filter(s=>s.start&&s.end&&s.start<d&&s.end>d),legs=t.legs.filter(l=>l.start&&l.end&&l.start<d&&l.end>d),ordering=rm215Ordering(t,d),isToday=page==='today';
  const names=[...new Set([...rows.filter(x=>x.e).map(x=>x.e.title),...stays.map(x=>x.name||x.type)])],preview=names.slice(0,3).join(' · ')+(names.length>3?' · +'+(names.length-3):'');
  const context=stays.map(s=>'<div class="rm215-context">'+icon('bed')+'<div><strong>'+esc(s.name||s.type)+'</strong>'+(s.address||s.place?'<small>'+esc(s.address||s.place)+'</small>':'')+rm215Actions(t,'stay:'+s.id,s.address||s.place,s.directPhone||s.bookingPhone)+'</div>'+btn('···','rm215-event-detail','rm215-more','data-link="stay:'+esc(s.id)+'" aria-label="Verblijfdetails"')+'</div>').join('')+legs.map(l=>'<div class="rm215-context">'+icon(typeIcon(l.type))+'<div><strong>'+esc(l.name||l.type)+'</strong>'+rm215Actions(t,'leg:'+l.id,l.toAddress||l.to,l.directPhone||l.bookingPhone)+'</div>'+btn('···','rm215-event-detail','rm215-more','data-link="leg:'+esc(l.id)+'" aria-label="Trajectdetails"')+'</div>').join('');
- const tools='<div class="rm215-daytools">'+btn(ordering?'Gereed':'+ Activiteit',ordering?'rm215-order-toggle':'day-add-activity','rm215-primary','data-date="'+esc(d)+'"')+(!ordering?rm215Button('Volgorde','rm215-order-toggle','rf-link','data-date="'+esc(d)+'"','route')+rm215Button('Route','rm215-day-route','rf-link','data-date="'+esc(d)+'"','route')+btn('···','rm215-day-options','rf-link','data-date="'+esc(d)+'" aria-label="Dagopties"'):'<small>Sleep of gebruik ↑ ↓. Vaste tijden blijven staan.</small>')+'</div>';
- const contents='<div class="rm215-daybody">'+(ordering?'':tools+context)+(ordering?tools:'')+rows.map((row,i)=>row.r?rm215RouteLine(t,row,d,i,rows.length):rm215EventCard(t,row.e,row,d,i,rows.length)).join('')+(!rows.length&&!context?'<p class="small rm215-empty">Nog geen geplande momenten.</p>':'')+'</div>';
+ const tools='<div class="rm215-daytools">'+btn(ordering?'Gereed':'+ Activiteit',ordering?'rm215-order-toggle':'day-add-activity','rm215-primary','data-date="'+esc(d)+'"')+(!ordering?rm215Button('Volgorde','rm215-order-toggle','rf-link','data-date="'+esc(d)+'"','route')+rm215Button('Route','rm215-day-route','rf-link','data-date="'+esc(d)+'"','route')+btn('Kaart','rm217-day-map','rf-link','data-date="'+esc(d)+'"')+btn('···','rm215-day-options','rf-link','data-date="'+esc(d)+'" aria-label="Dagopties"'):'<small>Sleep of gebruik ↑ ↓. Vaste tijden blijven staan.</small>')+'</div>';
+ const dayActivities=t.activities.filter(a=>a.date===d&&a.visitStatus!=='Overgeslagen'),knownDuration=dayActivities.filter(a=>Number.isInteger(a.discovery?.durationMinutes)),durationNote=knownDuration.length?'<p class="rm217-note">Bekende bezoekduur: '+knownDuration.reduce((sum,a)=>sum+a.discovery.durationMinutes,0)+' min · '+(dayActivities.length-knownDuration.length)+' onbekend · exclusief reistijd</p>':'';
+ const contents='<div class="rm215-daybody">'+(ordering?'':tools+context+durationNote)+(ordering?tools:'')+rows.map((row,i)=>row.r?rm215RouteLine(t,row,d,i,rows.length):rm215EventCard(t,row.e,row,d,i,rows.length)).join('')+(!rows.length&&!context?'<p class="small rm215-empty">Nog geen geplande momenten.</p>':'')+'</div>';
  if(isToday)return '<section class="rm215-day">'+contents+'</section>';
  return '<details class="rm215-day rm215-program-day" '+mobileFoldAttrs(t,'day:'+d,ordering)+'><summary><div><strong>'+esc(formatDate(d))+'</strong><small>'+esc(preview||'Nog niets gepland')+'</small></div><span>'+rows.length+'</span>'+icon('chevron')+'</summary>'+contents+'</details>'
 }
@@ -2571,11 +2580,15 @@ document.addEventListener('pointerup',e=>{const p=rm215Pointer;rm215Pointer=null
 const RM216_GROUPS={
  heritage:['Historische huizen & kastelen','globe','tourism.sights'],
  culture:['Musea & cultuur','ticket','entertainment.museum,entertainment.culture'],
- nature:['Natuur & tuinen','walk','leisure.park.garden,leisure.park.nature_reserve'],
+ nature:['Natuur & landschap','walk','leisure.park.nature_reserve'],
+ garden:['Tuinen & parken','globe','leisure.park.garden'],
  scenery:['Bijzondere plekken & uitzicht','pin','tourism.attraction,tourism.sights'],
  activity:['Activiteiten & recreatie','bike','entertainment.activity_park,entertainment.zoo,entertainment.theme_park'],
  event:['Evenementen & markten','calendar',''],
- food:['Bijzonder eten & drinken','shopping','']
+ food:['Eten & drinken','shopping',''],
+ walk:['Wandelen & fietsen','walk',''],
+ town:['Steden & dorpen','pin',''],
+ shop:['Winkelen & lokaal','shopping','']
 };
 const RM216_PREF_ID='rm216:preferences',RM216_WEIGHTS={interest:25,value:25,source:20,date:15,distance:10,benefit:5};
 const RM216_SOURCE=['official','heritage','tourism','editorial','geoapify','other'];
@@ -2583,37 +2596,63 @@ const rm216Text=(x,n=500)=>typeof x==='string'?x.trim().slice(0,n):'';
 const rm216Date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(new Date(x+'T00:00:00Z').getTime())&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x?x:'';
 const rm216Coord=(lat,lon)=>typeof lat==='number'&&typeof lon==='number'&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=85.05112878&&Math.abs(lon)<=180;
 function rm216Url(v){const x=rm215SafeUrl(rm216Text(v,2000));if(!x)return '';try{const u=new URL(x);return u.username||u.password?'':u.href}catch{return ''}}
-function rm216Defaults(){return {version:1,interests:Object.fromEntries(Object.keys(RM216_GROUPS).map(k=>[k,'normal'])),cards:'Historic Houses',geoKey:''}}
+function rm216Defaults(){return {version:1,interests:Object.fromEntries(Object.keys(RM216_GROUPS).map(k=>[k,'normal'])),cards:'Historic Houses',geoKey:'',photos:false}}
 function rm216Prefs(){const p=state.central.find(x=>x.id===RM216_PREF_ID)?.data;return {...rm216Defaults(),...p,interests:{...rm216Defaults().interests,...p?.interests}}}
 let rm216Key='',rm216Views=new Map(),rm216Request=0;
 function rm216Reset(){rm216Key='';rm216Views.clear();rm216Request++}
-function rm216View(t){if(!rm216Views.has(t.id))rm216Views.set(t.id,{place:t.dest||'',radius:10,date:'',category:'all',dog:false,view:'list',center:null,choices:[],results:[],selected:new Set(),queue:new Set(),status:'',pending:false,mapOnline:false,source:'',rejected:0});return rm216Views.get(t.id)}
+function rm216View(t){if(!rm216Views.has(t.id))rm216Views.set(t.id,{place:t.dest||'',country:'',radius:10,date:'',category:'all',categories:[],dog:false,timeLimit:'',setting:'',openOnly:false,benefitOnly:false,view:'list',queueView:'list',queueSort:'name',queueFilter:'all',center:null,choices:[],results:[],selected:new Set(),queue:new Set(),status:'',pending:false,mapOnline:false,photos:!!rm216Prefs().photos,source:'',rejected:0});return rm216Views.get(t.id)}
 function rm216KeyValue(){return rm216Key||rm216Prefs().geoKey||''}
 function rm216Dist(a,b){if(!a||!b||!rm216Coord(a.lat,a.lon)||!rm216Coord(b.lat,b.lon))return null;const r=Math.PI/180,dlat=(b.lat-a.lat)*r,dlon=(b.lon-a.lon)*r,h=Math.sin(dlat/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dlon/2)**2;return 6371*2*Math.asin(Math.sqrt(Math.min(1,h)))}
 function rm216Normalize(x,origin='import'){
  if(!x||typeof x!=='object'||!rm216Text(x.name,140)||!Object.hasOwn(RM216_GROUPS,x.category)||!rm216Coord(x.lat,x.lon))return null;
- const sources=Array.isArray(x.sources)?x.sources.slice(0,8).filter(s=>s&&rm216Url(s.url)&&RM216_SOURCE.includes(s.kind)).map(s=>({kind:s.kind,label:rm216Text(s.label,120)||s.kind,url:rm216Url(s.url),checkedOn:rm216Date(s.checkedOn)})):[];
+ const sources=Array.isArray(x.sources)?x.sources.slice(0,24).filter(s=>s&&rm216Url(s.url)&&RM216_SOURCE.includes(s.kind)).map(s=>({kind:s.kind,label:rm216Text(s.label,240)||s.kind,url:rm216Url(s.url),checkedOn:rm216Date(s.checkedOn)})):[];
  const access=['public','private','unknown'].includes(x.access)?x.access:'unknown';
  const opening=x.opening&&typeof x.opening==='object'?{text:rm216Text(x.opening.text),status:['open','closed','unknown'].includes(x.opening.status)?x.opening.status:'unknown',date:rm216Date(x.opening.date),source:rm216Url(x.opening.source)}:{text:'',status:'unknown',date:'',source:''};
  const membership=x.membership&&typeof x.membership==='object'?{card:rm216Text(x.membership.card,120),status:['yes','no','unknown'].includes(x.membership.status)?x.membership.status:'unknown',text:rm216Text(x.membership.text),source:rm216Url(x.membership.source),checkedOn:rm216Date(x.membership.checkedOn)}:{card:'',status:'unknown',text:'',source:'',checkedOn:''};
- const row={id:origin==='geoapify'&&rm216Text(x.id,300)?rm216Text(x.id,300):('import:'+rmNorm(rm216Text(x.name,140))+':'+x.lat.toFixed(5)+':'+x.lon.toFixed(5)),name:rm216Text(x.name,140),category:x.category,lat:x.lat,lon:x.lon,address:rm216Text(x.address,500),description:rm216Text(x.description,700),why:rm216Text(x.why,500),website:rm216Url(x.website),access,opening,price:rm216Text(x.price,300),priceSource:rm216Url(x.priceSource),membership,dog:['yes','no','unknown'].includes(x.dog)?x.dog:'unknown',dogSource:rm216Url(x.dogSource),duration:rm216Text(x.duration,100),eventFrom:rm216Date(x.eventFrom),eventTo:rm216Date(x.eventTo),sources,origin,checked:false};
+ const row={id:origin==='geoapify'&&rm216Text(x.id,300)?rm216Text(x.id,300):('import:'+rmNorm(rm216Text(x.name,140))+':'+x.lat.toFixed(5)+':'+x.lon.toFixed(5)+(x.category==='event'&&rm216Date(x.eventFrom)?':'+rm216Date(x.eventFrom):'')),name:rm216Text(x.name,140),category:x.category,lat:x.lat,lon:x.lon,address:rm216Text(x.address,500),description:rm216Text(x.description,700),why:rm216Text(x.why,500),website:rm216Url(x.website),access,opening,price:rm216Text(x.price,300),priceSource:rm216Url(x.priceSource),membership,dog:['yes','no','unknown'].includes(x.dog)?x.dog:'unknown',dogSource:rm216Url(x.dogSource),duration:rm216Text(x.duration,100),eventFrom:rm216Date(x.eventFrom),eventTo:rm216Date(x.eventTo),sources,origin,checked:false,photo:rm217Photo(x.photo),durationMinutes:Number.isInteger(x.durationMinutes)&&x.durationMinutes>0&&x.durationMinutes<=1440?x.durationMinutes:null,setting:['indoor','outdoor','mixed'].includes(x.setting)?x.setting:'unknown',booking:['available','unavailable','required','unknown'].includes(x.booking)?x.booking:'unknown',parking:rm216Text(x.parking,300),parkingSource:rm216Url(x.parkingSource),accessibility:rm216Text(x.accessibility,300),accessibilitySource:rm216Url(x.accessibilitySource),phone:rm216Text(x.phone,80),providerIds:Array.isArray(x.providerIds)?x.providerIds.filter(y=>typeof y==='string'&&y.length<=300).slice(0,12):[]};
  if(origin==='geoapify'){row.why='';row.checked=false;row.opening.status='unknown'}
- return row
+ if(origin==='geoapify'&&!row.providerIds.includes(row.id))row.providerIds.push(row.id);return row
 }
-function rm216Import(raw){if(typeof raw!=='string'||raw.length>250000)throw Error('JSON maximaal 250 kB');let o;try{o=JSON.parse(raw.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,''))}catch{throw Error('Ongeldige JSON; kopieer het volledige onderzoeksresultaat.')}
- if(!o||!Array.isArray(o.places)||o.places.length>100)throw Error('Verwacht {places:[…]} met maximaal 100 locaties.');
- const rows=o.places.map(x=>rm216Normalize(x)).filter(Boolean),center=rm216Coord(o.center?.lat,o.center?.lon)?{lat:o.center.lat,lon:o.center.lon,label:rm216Text(o.center.label,150)}:null;
+function rm216Import(raw){
+ if(typeof raw!=='string'||raw.length>250000)throw Error('JSON maximaal 250.000 tekens.');
+ let clean=raw.trim().replace(/^\uFEFF/,'').replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,'');
+ let o,repaired=false;
+ try{o=JSON.parse(clean)}catch(e){
+   // Only repair typographic delimiters/escaped array brackets outside quoted text.
+   const fixed=rm217Repair(clean);
+   if(fixed!==clean)try{o=JSON.parse(fixed);repaired=true}catch{}
+   if(!o){const pos=String(e.message).match(/position\s+(\d+)/i);throw Error('Ongeldige JSON'+(pos?' rond teken '+pos[1]:'')+'. Gebruik het volledige JSON-bestand; controleer met name bronlijsten [ … ] en afsluitende tekst.')}
+ }
+ if(!o||!Array.isArray(o.places)||o.places.length>100)throw Error('JSON moet een places-array met maximaal 100 locaties bevatten.');
+ const rows=[],warnings=[];
+ for(let i=0;i<o.places.length;i++){
+   const x=o.places[i],label=rm216Text(x?.name,140)||'Locatie '+(i+1);
+   if(x?.sources!==undefined&&(!Array.isArray(x.sources)||x.sources.length>24||x.sources.some(y=>!y||!RM216_SOURCE.includes(y.kind)||!rm216Url(y.url)||typeof y.label!=='string'||y.label.length>240||(y.checkedOn&&!rm216Date(y.checkedOn)))))throw Error(label+': bronnen moeten een geldige lijst van maximaal 24 URL-bronnen zijn. Geen bron stilzwijgend verwijderd.');
+   const row=rm216Normalize(x);
+   if(!row){warnings.push(label+': ongeldige naam, categorie of coördinaten');continue}
+   const checks=[[x.name,140],[x.address,500],[x.description,700],[x.why,500],[x.price,300],[x.duration,100],[x.opening?.text,500],[x.membership?.text,500],[x.membership?.card,120]];
+   if(checks.some(([value,max])=>typeof value==='string'&&value.trim().length>max))warnings.push(label+': lange tekst ingekort');
+   if(x.photo&&!row.photo)warnings.push(label+': foto niet geladen (bron, licentie of URL ontbreekt)');
+   if(!row.sources.length)warnings.push(label+': geen bronnen opgegeven');
+   rows.push(row)
+ }
  if(!rows.length)throw Error('Geen geldige locaties met naam, categorie en coördinaten.');
- return {rows,center,rejected:o.places.length-rows.length}
+ const center=rm216Coord(o.center?.lat,o.center?.lon)?{lat:o.center.lat,lon:o.center.lon,label:rm216Text(o.center.label,150),country:rm216Text(o.center.country,100)}:null;
+ return {rows,center,rejected:o.places.length-rows.length,warnings,repaired}
 }
 function rm216Authoritative(x){return x.sources.some(s=>['official','heritage','tourism'].includes(s.kind)&&s.checkedOn)}
 function rm216Evidence(x,url){return !!url&&x.sources.some(s=>s.url===url&&['official','heritage','tourism'].includes(s.kind)&&s.checkedOn)}
-function rm216Same(a,b){if(a.id===b.id)return true;return rmNorm(a.name)===rmNorm(b.name)&&((a.address&&b.address&&rmNorm(a.address)===rmNorm(b.address))||rm216Dist(a,b)!==null&&rm216Dist(a,b)<.08)}
+function rm216Same(a,b){
+ if((a.category==='event')!==(b.category==='event'))return false;
+ if(a.category==='event'&&b.category==='event'&&a.eventFrom&&b.eventFrom&&a.eventFrom!==b.eventFrom)return false;
+ if(a.id===b.id||a.providerIds?.some(id=>b.providerIds?.includes(id)))return true;
+ return rmNorm(a.name)===rmNorm(b.name)&&((a.address&&b.address&&rmNorm(a.address)===rmNorm(b.address))||rm216Dist(a,b)!==null&&rm216Dist(a,b)<.08)
+}
 function rm216Rank(rows,v,p=rm216Prefs()){
- const valid=rows.filter(x=>x.access!=='private'&&(v.category==='all'||v.category===x.category)&&p.interests[x.category]!=='off'&&!(v.date&&x.opening.date===v.date&&x.opening.status==='closed'&&rm216Evidence(x,x.opening.source))&&!(v.date&&x.eventFrom&&v.date<x.eventFrom)&&!(v.date&&x.eventTo&&v.date>x.eventTo)&&!(v.dog&&x.dog==='no'&&rm216Evidence(x,x.dogSource))).map(x=>{
+ const valid=rows.filter(x=>!rm217IsHidden(v,x)&&rm217ExtraFilter(v,x)&&x.access!=='private'&&(rm217Category(v,x.category))&&!(v.date&&x.opening.date===v.date&&x.opening.status==='closed'&&rm216Evidence(x,x.opening.source))&&!(v.date&&x.eventFrom&&v.date<x.eventFrom)&&!(v.date&&x.eventTo&&v.date>x.eventTo)&&!(v.dog&&x.dog==='no'&&rm216Evidence(x,x.dogSource))).map(x=>{
   const km=rm216Dist(v.center,x),auth=rm216Authoritative(x),dateOK=!!v.date&&x.opening.date===v.date&&x.opening.status==='open'&&rm216Evidence(x,x.opening.source),benefit=!!(x.price&&rm216Evidence(x,x.priceSource)||x.membership.status==='yes'&&x.membership.checkedOn&&rm216Evidence(x,x.membership.source));
-  const verified=x.checked&&auth&&x.access==='public'&&!!x.why&&(!v.date||dateOK)&&(!v.dog||x.dog==='yes'&&rm216Evidence(x,x.dogSource));
-  const score=(p.interests[x.category]==='high'?25:12.5)+(auth&&x.why?25:0)+(auth?20:0)+(dateOK?15:0)+(km===null?0:10*Math.max(0,1-km/v.radius))+(benefit?5:0);
+  const verified=x.checked&&auth&&x.access==='public'&&x.booking!=='unavailable'&&!!x.why&&(!v.date||dateOK)&&(!v.dog||x.dog==='yes'&&rm216Evidence(x,x.dogSource));
+  const score=(p.interests[x.category]==='high'?25:p.interests[x.category]==='off'?0:12.5)+(auth&&x.why?25:0)+(auth?20:0)+(dateOK?15:0)+(km===null?0:10*Math.max(0,1-km/v.radius))+(benefit?5:0);
   return {...x,km,verified,score,auth,dateOK,benefit}
  }).filter(x=>x.km===null||x.km<=v.radius).sort((a,b)=>Number(b.verified)-Number(a.verified)||b.score-a.score||a.name.localeCompare(b.name,'nl'));
  const unique=[];for(const x of valid)if(!unique.some(y=>rm216Same(x,y)))unique.push(x);
@@ -2626,49 +2665,127 @@ function rm216FromGeo(f){
  const p=f?.properties||{},raw=p.datasource?.raw||{},cats=Array.isArray(p.categories)?p.categories:[],has=s=>cats.some(k=>k===s||k.startsWith(s+'.'));
  if(!p.name||!p.place_id||['private','no'].includes(String(raw.access||p.access||'').toLowerCase())||has('tourism.sights.memorial')&&!raw.wikipedia&&!raw.wikidata)return null;
  if(/^(bench|bankje|information board|informatiebord|signpost|wegwijzer|private|unnamed|viewpoint|uitzichtpunt)$/i.test(p.name.trim()))return null;
- let category=has('entertainment.museum')||has('entertainment.culture')?'culture':has('leisure.park')?'nature':has('entertainment')?'activity':has('tourism.sights')?'heritage':has('tourism.attraction')?'scenery':'';
+ let category=has('entertainment.museum')||has('entertainment.culture')?'culture':has('leisure.park.garden')?'garden':has('leisure.park')?'nature':has('entertainment')?'activity':has('tourism.sights')?'heritage':has('tourism.attraction')?'scenery':'';
  if(!category)return null;
  return rm216Normalize({id:'geo:'+p.place_id,name:p.name,category,lat:p.lat??f.geometry?.coordinates?.[1],lon:p.lon??f.geometry?.coordinates?.[0],address:p.formatted,website:raw.website||p.website,opening:{text:raw.opening_hours||p.opening_hours},access:'unknown',sources:[{kind:'geoapify',label:'Geoapify / OpenStreetMap',url:'https://www.openstreetmap.org/',checkedOn:''}]},'geoapify')
 }
-function rm216Read(t){const v=rm216View(t);if(page!=='discover')return v;const el=k=>$('#rm216-'+k);if(el('place')){const place=el('place').value.trim();if(place!==v.place){v.center=null;v.choices=[];v.results=[];v.selected.clear();v.status='Zoek opnieuw voor deze plaats.'}v.place=place;v.radius=Number(el('radius').value);v.date=el('date').value;v.category=el('category').value;v.dog=el('dog').checked}return v}
+function rm216Read(t){
+ const v=rm216View(t);v.hidden=new Set(t.discoveryDismissed||[]);
+ if(page!=='discover')return v;
+ const el=k=>$('#rm216-'+k),placeField=el('place');
+ if(placeField){
+   const place=placeField.value.trim(),country=el('country')?.value.trim()||'';
+   if(place!==v.place||country!==v.country){if(v.selected.size&&typeof window.confirm==='function'&&!window.confirm('Niet opgeslagen zoekselectie wissen en een andere plaats kiezen?')){placeField.value=v.place;el('country').value=v.country;return v}rm217ClearSearch(v);v.status='Bevestig de nieuwe plaats en zoek opnieuw.'}
+   v.place=place;v.country=country;v.radius=Number(el('radius').value);v.date=el('date').value;v.dog=el('dog').checked;
+   v.timeLimit=$('#rm217-time')?.value||'';v.setting=$('#rm217-setting')?.value||'';v.openOnly=!!v.date&&!!$('#rm217-open')?.checked;v.benefitOnly=!!$('#rm217-benefit')?.checked;
+ }
+ return v
+}
 function rm216Api(path,params){const key=rm216KeyValue();if(!key)throw Error('Voeg eerst een Geoapify-sleutel toe bij Interesses & zoekbronnen.');const url=new URL('https://api.geoapify.com'+path);for(const [k,v] of Object.entries({...params,apiKey:key}))url.searchParams.set(k,String(v));return fetch(url,{cache:'no-store',credentials:'omit'}).then(r=>{if(!r.ok)throw Error('Geoapify antwoordde met HTTP '+r.status+'. Controleer sleutel, limiet en verbinding.');return r.json()})}
 async function rm216Search(t,choose=false){
- const v=rm216Read(t);if(v.pending)return;if(!Number.isFinite(v.radius)||v.radius<=0||v.radius>200){toast('Kies 1–200 km.');return}if(!v.place&&!v.center){toast('Vul eerst een plaats in.');return}
+ const v=rm216Read(t);if(v.pending)return;if(!Number.isFinite(v.radius)||v.radius<1||v.radius>200){toast('Kies 1–200 km.');return}if(!v.place&&!v.center){toast('Vul eerst een plaats in.');return}if(navigator.onLine===false){toast('Offline. Kaartzoeken is niet beschikbaar.');return}if(!rm216KeyValue()){toast('Geen Geoapify-sleutel. Gebruik Uitgebreid ontdekken of stel een sleutel in.');return}
  const request=++rm216Request,still=()=>ready&&trip().id===t.id&&request===rm216Request;v.pending=true;v.status='Locaties zoeken…';render();
  try{
-  if(!v.center&&!choose){const g=await rm216Api('/v1/geocode/search',{text:v.place,format:'json',limit:5});if(!still())return;v.choices=(g.results||[]).filter(x=>rm216Coord(x.lat,x.lon)).map(x=>({lat:x.lat,lon:x.lon,label:rm216Text(x.formatted,250)}));if(!v.choices.length)throw Error('Geen plaats gevonden.');v.status='Kies de juiste plaats.';return}
+  if(!v.center&&!choose){const g=await rm216Api('/v1/geocode/search',{text:[v.place,v.country].filter(Boolean).join(', '),format:'json',limit:5});if(!still())return;v.choices=(g.results||[]).filter(x=>rm216Coord(x.lat,x.lon)).map(x=>({lat:x.lat,lon:x.lon,label:rm216Text(x.formatted,250),country:rm216Text(x.country,100)}));if(!v.choices.length)throw Error('Geen plaats gevonden.');v.status='Kies de juiste plaats.';return}
   if(!v.center)throw Error('Kies eerst een plaats.');
-  const p=rm216Prefs(),groups=Object.entries(RM216_GROUPS).filter(([k,g])=>g[2]&&p.interests[k]!=='off'&&(v.category==='all'||v.category===k));
+  const p=rm216Prefs(),groups=Object.entries(RM216_GROUPS).filter(([k,g])=>g[2]&&rm217Category(v,k));
   if(!groups.length)throw Error('Deze categorie vereist uitgebreid bronnenonderzoek; gebruik Uitgebreid ontdekken.');
   const cats=[...new Set(groups.flatMap(([k,g])=>g[2].split(',')))];
   // Query each focused category independently; don't let dense tourism POIs crowd out other groups.
   const all=await Promise.allSettled(cats.map(categories=>rm216Api('/v2/places',{categories,filter:'circle:'+v.center.lon+','+v.center.lat+','+Math.round(v.radius*1000),bias:'proximity:'+v.center.lon+','+v.center.lat,limit:30})));
   if(!still())return;const ok=all.filter(x=>x.status==='fulfilled');if(!ok.length)throw Error(all[0]?.reason?.message||'Zoeken niet gelukt.');
-  v.results=ok.flatMap(x=>(x.value.features||[]).map(rm216FromGeo).filter(Boolean));v.selected.clear();v.source='geoapify';v.mapOnline=false;v.status='Kaartkandidaten, niet beoordeeld als toplocaties.'+(ok.length<all.length?' Enkele categorieën konden niet worden opgehaald.':'')+' Gebruik Uitgebreid ontdekken voor brononderzoek.';
+  const incoming=ok.flatMap(x=>(x.value.features||[]).map(rm216FromGeo).filter(Boolean));rm217Merge(v,incoming,'geoapify');v.mapOnline=false;v.status=incoming.length+' kaartkandidaten opgehaald; geen bewezen toplocaties.'+(ok.length<all.length?' Enkele categorieën konden niet worden opgehaald.':'')+' Gebruik Uitgebreid ontdekken voor brononderzoek.';
  }catch(e){if(still())v.status=rm216Text(e.message,300)||'Zoeken niet gelukt.'}
- finally{v.pending=false;if(still()&&page==='discover')render()}
+ finally{if(still()){v.pending=false;if(page==='discover')render()}}
 }
 function rm216SourceLines(x){return x.sources.map(s=>'<div class="rm216-source">'+rm215External(s.url,s.label,'link')+(s.checkedOn?'<small>Bron vermeld: '+esc(s.checkedOn)+'</small>':'')+'</div>').join('')}
-function rm216Facts(x){return '<dl class="rm216-facts"><dt>Opening</dt><dd>'+esc(x.opening.text||'Niet vastgesteld')+(x.opening.date?' · '+esc(x.opening.date):'')+'</dd><dt>Kosten</dt><dd>'+esc(x.price||'Niet vastgesteld')+'</dd><dt>'+esc(x.membership.card||'Historic Houses')+'</dt><dd>'+esc(x.membership.text||(x.membership.status==='yes'?'Voordeel gemeld':x.membership.status==='no'?'Geen voordeel gemeld':'Niet vastgesteld'))+'</dd><dt>Honden</dt><dd>'+({yes:'Toegestaan volgens bron',no:'Niet toegestaan volgens bron',unknown:'Niet vastgesteld'}[x.dog])+'</dd>'+(x.duration?'<dt>Duur</dt><dd>'+esc(x.duration)+'</dd>':'')+'</dl>'}
-function rm216Detail(t,x){const v=rm216View(t),rank=rm216Rank(v.results,v).find(y=>y.id===x.id),existing=t.activities.find(a=>a.discovery&&rm216Same(a.discovery,x));openModal(x.name,'<div class="rm216-detail">'+(x.description?'<p>'+esc(x.description)+'</p>':'')+(x.why?'<p><strong>Waarom bezoeken?</strong> '+esc(x.why)+'</p>':'')+'<p>'+esc(x.address||x.lat.toFixed(5)+', '+x.lon.toFixed(5))+'</p>'+rm216Facts(x)+'<details><summary>Bronnen & selectiegrond</summary>'+rm216SourceLines(x)+(rank?'<p class="small">'+esc([rank.km===null?'Afstand onbekend':rank.km.toFixed(1)+' km hemelsbreed',rank.auth?'Officiële bron vermeld':'Geen officiële bron gedocumenteerd',v.date?(rank.dateOK?'Open op gekozen datum volgens bron':'Bezoekdatum niet bevestigd'):'Geen bezoekdatum gekozen',rank.benefit?'Prijs of kaartvoordeel onderbouwd':'Kosten/kaartvoordeel niet onderbouwd'].join(' · '))+'</p>':'')+'<p class="small">Interesse, bijzondere kenmerken, bronkwaliteit, bezoekdatum, afstand en kaartvoordeel bepalen de selectie. Bronnen uit import zijn niet automatisch geverifieerd. Een vermelde actuele bron is geen garantie dat informatie op bezoekdatum juist is. Controleer opening, toegang en kaartvoordeel.</p></details><div class="rm215-info-tools">'+(x.website?rm215External(x.website,'Website','link'):'')+rm215External('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(x.lat+','+x.lon),'Maps','pin')+'</div>'+(x.origin==='import'&&rm216Authoritative(x)?btn(x.checked?'Broncontrole intrekken':'Ik heb bronnen en toegang gecontroleerd','rm216-verify','rf-link','data-id="'+esc(x.id)+'"'):'')+'</div><div class="dialog-actions">'+btn('Gereed','close','subtle')+(existing?'<span>Al in '+(existing.date?'programma':'Inplanlijst')+'</span>':btn('Naar Inplanlijst','rm216-add-one','button','data-id="'+esc(x.id)+'"'))+'</div>')}
-function rm216Prompt(v,p){return 'Zoek maximaal 20 uitzonderlijke, daadwerkelijk bezoekbare uitstapjes rond '+v.place+' binnen '+v.radius+' km hemelsbreed. '+(v.center?'Centrum '+v.center.lat+', '+v.center.lon+'. ':'')+(v.date?'Bezoekdatum '+v.date+'. ':'Geen bezoekdatum; vermeld onzekerheden. ')+'Interesses: '+Object.entries(p.interests).map(([k,n])=>RM216_GROUPS[k][0]+': '+n).join('; ')+'. '+(v.category!=='all'?'Beperk tot '+RM216_GROUPS[v.category][0]+'. ':'')+(v.dog?'Honden moeten mee. ':'')+'Kaarten: '+p.cards+'. Onderzoek officiële locatiesites, erfgoedorganisaties (ook Historic Houses en hun officiële deelnemende locaties), toeristische websites en betrouwbare redactionele bronnen. Geen verzonnen locaties, prijzen, openingstijden, coördinaten of korting; onbekend expliciet onbekend, liever minder resultaten. Controleer bereik, openbare toegang, datum, hondenbeleid, bezoekduur. Geef alleen JSON met center:{label,lat,lon}, places:[{id,name,category (een van '+Object.keys(RM216_GROUPS).join(', ')+'),lat,lon,address,description (kort),why (onderscheidend en onderbouwd),website,access (public/private/unknown),opening:{text,status (open/closed/unknown),date (YYYY-MM-DD of leeg),source (exacte bron-URL)},price,priceSource,membership:{card,status (yes/no/unknown),text,source,checkedOn},dog (yes/no/unknown),dogSource,duration,eventFrom,eventTo,sources:[{kind (official/heritage/tourism/editorial/other),label,url,checkedOn (YYYY-MM-DD)}]}]. Gebruik per claim de exacte URL die ook onder sources staat. Geef geen aanname als feit. Sorteer op interesse, onderscheidend vermogen, betrouwbaarheid, datum, afstand en kosten/kaartvoordeel.'}
-function rm216ImportModal(t){const v=rm216Read(t),p=rm216Prefs();if(!v.place||!Number.isFinite(v.radius)||v.radius<=0||v.radius>200){toast('Vul plaats en 1–200 km in.');return}openModal('Uitgebreid ontdekken',modalForm('<div class="full-row"><p>Doe bronnenonderzoek in ChatGPT of een andere onderzoekstool. Kopieer deze opdracht en plak het JSON-resultaat hieronder. De kopie bevat de gekozen plaats, zoekfilters en eventuele centrumcoördinaten. Geen reisdocumenten of boekingsgegevens.</p><textarea id="rm216-prompt" readonly rows="3">'+esc(rm216Prompt(v,p))+'</textarea>'+btn('Kopieer zoekopdracht','rm216-copy','rf-link','type="button"')+'<label for="rm216-import">Onderzoeksresultaat (JSON)</label><textarea name="json" id="rm216-import" rows="5" required placeholder="Plak JSON hier"></textarea></div>','Bekijk resultaten'),fd=>{try{const parsed=rm216Import(String(fd.get('json')||''));if(!v.center&&!parsed.center)throw Error('Centrumcoördinaten ontbreken; kies eerst een zoekcentrum.');if(v.center&&parsed.center&&rm216Dist(v.center,parsed.center)>1)throw Error('Onderzoekscentrum wijkt af van gekozen plaats.');v.center=v.center||parsed.center;v.results=parsed.rows;v.selected.clear();v.source='import';v.rejected=parsed.rejected;v.mapOnline=false;v.status='Onderzoek geïmporteerd. Controleer de genoemde bronnen per locatie voordat deze als aanbeveling meetelt.'+(parsed.rejected?' '+parsed.rejected+' ongeldige locatie(s) overgeslagen.':'');closeModal();render()}catch(e){toast(e.message)}})}
-function rm216Map(rows,v){
+function rm216Facts(x){return '<dl class="rm216-facts"><dt>Opening</dt><dd>'+esc(x.opening.text||'Niet vastgesteld')+(x.opening.date?' · '+esc(x.opening.date):'')+'</dd><dt>Kosten</dt><dd>'+esc(x.price||'Niet vastgesteld')+'</dd><dt>'+esc(x.membership.card||'Historic Houses')+'</dt><dd>'+esc(x.membership.text||(x.membership.status==='yes'?'Voordeel gemeld':x.membership.status==='no'?'Geen voordeel gemeld':'Niet vastgesteld'))+'</dd><dt>Honden</dt><dd>'+({yes:'Toegestaan volgens bron',no:'Niet toegestaan volgens bron',unknown:'Niet vastgesteld'}[x.dog])+'</dd>'+(x.duration?'<dt>Duur</dt><dd>'+esc(x.duration)+'</dd>':'')+(x.parking?'<dt>Parkeren</dt><dd>'+esc(x.parking)+'</dd>':'')+(x.accessibility?'<dt>Toegankelijkheid</dt><dd>'+esc(x.accessibility)+'</dd>':'')+(x.phone?'<dt>Telefoon</dt><dd>'+esc(x.phone)+'</dd>':'')+'</dl>'}
+function rm216Detail(t,x){
+ const v=rm216View(t),rank=rm216Rank(v.results,v).find(y=>y.id===x.id),existing=t.activities.find(a=>a.discovery&&rm216Same(a.discovery,x));
+ openModal(x.name,'<div class="rm216-detail">'+rm217Image(x,v)+(x.photo&&!v.photos?btn('Foto tonen','rm217-photos-detail','rf-link','data-id="'+esc(x.id)+'"'):'')+btn(x.photo?'Foto wijzigen':'Foto toevoegen','rm217-photo-edit','rf-link','data-id="'+esc(x.id)+'"')+(x.description?'<p>'+esc(x.description)+'</p>':'')+(x.why?'<p><strong>Waarom bezoeken?</strong> '+esc(x.why)+'</p>':'')+'<p>'+esc(x.address||x.lat.toFixed(5)+', '+x.lon.toFixed(5))+'</p>'+rm216Facts(x)+rm217FactSummary(x,v.date)+'<details><summary>Bronnen & selectiegrond</summary>'+rm216SourceLines(x)+(rank?'<p>'+esc([rank.km===null?'Afstand onbekend':rank.km.toFixed(1)+' km hemelsbreed',rank.auth?'Bron vermeld':'Geen officiële bron gedocumenteerd',v.date?(rank.dateOK?'Open op datum volgens bron':'Bezoekdatum niet bevestigd'):'Geen bezoekdatum gekozen'].join(' · '))+'</p>':'')+'<p>Bronclaims uit import zijn niet automatisch geverifieerd.</p></details><div class="rm215-info-tools">'+(x.website?rm215External(x.website,'Website','link'):'')+rm215External('https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(x.lat+','+x.lon),'Maps','pin')+'</div>'+(x.origin==='import'&&rm216Authoritative(x)?btn(x.checked?'Broncontrole intrekken':'Ik heb bronnen gecontroleerd','rm216-verify','rf-link','data-id="'+esc(x.id)+'"'):'')+'</div><div class="dialog-actions">'+btn('Gereed','close','subtle')+(existing?'<span>Al bewaard</span>':btn('Naar Inplanlijst','rm216-add-one','button','data-id="'+esc(x.id)+'"'))+'</div>')
+}
+function rm216Prompt(v,p){
+ const cats=(v.categories?.length?v.categories:v.category!=='all'?[v.category]:Object.keys(RM216_GROUPS));
+ const seed=v.results.filter(x=>x.origin==='geoapify').slice(0,10).map(x=>({name:x.name,category:x.category,lat:x.lat,lon:x.lon,website:x.website}));
+ return 'Zoek maximaal 20 onderscheidende, werkelijk bezoekbare uitstapjes bij '+v.place+(v.country?', '+v.country:'')+' binnen '+v.radius+' km hemelsbreed. '+(v.center?'Bevestigd/gebruiker gekozen centrum '+v.center.lat+', '+v.center.lon+'. ':'Verifieer plaats, land en coördinaten. ')+(v.date?'Bezoekdatum '+v.date+'. ':'Geen bezoekdatum; meld onzekerheid. ')+'Interessegroepen: '+cats.map(k=>k+' ('+RM216_GROUPS[k][0]+')').join(', ')+'. '+(v.dog?'Honden moeten mee. ':'')+(v.timeLimit?'Bezoekduur maximaal '+v.timeLimit+' minuten. ':'')+(v.setting?'Voorkeur '+v.setting+'. ':'')+(v.openOnly?'Alleen onderbouwd open op gekozen datum. ':'')+(v.benefitOnly?'Alleen onderbouwd kaartvoordeel. ':'')+'Kaarten: '+p.cards+'. Raadpleeg officiële bezoekerssites, erfgoedorganisaties, toeristische organisaties, evenementenkalenders en wandelroutebronnen; aanvullend deze onbeoordeelde kaartkandidaten (geen bewijs van kwaliteit): '+JSON.stringify(seed)+'. Controleer elke belangrijke claim per bron; onbekend is onbekend. Geen fictieve plekken of foto’s. Lever één downloadbaar UTF-8 .json-bestand of uitsluitend een geldig JSON-codeblok met rechte dubbele aanhalingstekens, alle bronnen als arrays, geen tekst ervoor of erna. Schema: {"center":{"label":"plaats, regio, land","country":"land","lat":0,"lon":0},"places":[{"id":"...","name":"...","category":"'+Object.keys(RM216_GROUPS).join('|')+'","lat":0,"lon":0,"address":"...","description":"kort","why":"onderscheidend en onderbouwd","website":"https://...","access":"public|private|unknown","opening":{"text":"...","status":"open|closed|unknown","date":"YYYY-MM-DD of leeg","source":"https://..."},"booking":"available|unavailable|required|unknown","price":"...","priceSource":"https://...","membership":{"card":"...","status":"yes|no|unknown","text":"voorwaarden","source":"https://...","checkedOn":"YYYY-MM-DD"},"dog":"yes|no|unknown","dogSource":"https://...","duration":"...","durationMinutes":null,"parking":"","parkingSource":"","accessibility":"","accessibilitySource":"","phone":"","setting":"indoor|outdoor|mixed|unknown","eventFrom":"","eventTo":"","photo":null,"sources":[{"kind":"official|heritage|tourism|editorial|other","label":"...","url":"https://...","checkedOn":"YYYY-MM-DD"}]}]}. Voor elke locatie/event zoek een echte representatieve foto met aantoonbare hergebruiklicentie (CC0, Public Domain, CC BY, CC BY-SA) of expliciete toestemming. Indien beschikbaar vervang photo:null door {"url":"rechtstreekse HTTPS-afbeelding","source":"fotopagina","credit":"maker / titel","license":"exacte licentie","checkedOn":"YYYY-MM-DD"}. Gebruik geen beschermde foto zonder toestemming of onjuiste foto; anders photo:null. Vermeld datum, kaartvoorwaarden, en ticketbeschikbaarheid afzonderlijk. Per claim exacte URL opgenomen in sources (max 24 per locatie). Liever minder werkelijk goede resultaten.';
+}
+function rm216ImportModal(t){
+ const v=rm216Read(t),p=rm216Prefs();
+ if(!v.place||!Number.isFinite(v.radius)||v.radius<1||v.radius>200){toast('Vul plaats en 1–200 km in.');return}
+ const captured={place:v.place,country:v.country,center:v.center,request:rm216Request};
+ openModal('Uitgebreid ontdekken',modalForm('<div class="full-row rm217-import"><p>Kopieer de opdracht naar ChatGPT. Geoapify-sleutel niet nodig. Als kaartkandidaten beschikbaar zijn, gaan die mee in de opdracht.</p><textarea id="rm216-prompt" readonly rows="2">'+esc(rm216Prompt(v,p))+'</textarea>'+btn('Kopieer opdracht','rm216-copy','rf-link','type="button"')+rm215External('https://chatgpt.com/','Open ChatGPT','link')+'<label for="rm217-json-file">JSON- of tekstbestand</label><input id="rm217-json-file" name="file" type="file" accept=".json,.txt,application/json,text/plain"><label for="rm216-import">Of plak het resultaat</label><textarea name="json" id="rm216-import" rows="4" placeholder="Plak JSON hier"></textarea></div>','Voorbeeld bekijken'),async fd=>{
+ try{
+   const file=fd.get('file'),pasted=String(fd.get('json')||'');
+   if(file?.size&&pasted.trim())throw Error('Kies één bestand óf plak de tekst.');
+   if(file?.size>250000)throw Error('Bestand maximaal 250 kB.');
+   const parsed=rm216Import(file?.size?await file.text():pasted);
+   if(!ready||trip()!==t||page!=='discover'||$('#overlay').hidden||v.place!==captured.place||v.country!==captured.country||rm216Request!==captured.request)return;
+   if(!v.center&&!parsed.center)throw Error('Centrumcoördinaten ontbreken; kies eerst een zoekcentrum.');
+   if(v.center&&parsed.center&&rm216Dist(v.center,parsed.center)>1)throw Error('Onderzoekscentrum wijkt meer dan 1 km af van gekozen locatie.');
+   const center=v.center||parsed.center, distancePass=parsed.rows.filter(x=>rm216Dist(center,x)<=v.radius).length;
+   openModal('Import controleren',modalForm('<div class="full-row rm217-preview"><p><strong>'+esc(center.label||v.place)+'</strong><br>'+esc(center.lat.toFixed(5)+', '+center.lon.toFixed(5))+' · '+v.radius+' km</p><p>'+parsed.rows.length+' geldige locaties · '+distancePass+' binnen straal · '+parsed.rows.reduce((n,x)=>n+x.sources.length,0)+' bronvermeldingen · '+parsed.rows.filter(x=>x.photo).length+' fotoverwijzingen.</p>'+(parsed.rows.some(x=>x.photo)?'<label class="rm217-check"><input type="checkbox" name="loadPhotos" checked> Foto’s van externe bronnen laden (bron en licentie niet automatisch geverifieerd).</label>':'')+(parsed.repaired?'<p class="warning-box">Typografische JSON-delimiters gecorrigeerd; controleer de inhoud.</p>':'')+(parsed.rejected?'<p class="warning-box">'+parsed.rejected+' locatie(s) geweigerd.</p>':'')+(parsed.warnings.length?'<details><summary>'+parsed.warnings.length+' opmerkingen bekijken</summary>'+parsed.warnings.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>':'')+(v.country?'<p>Ingevoerde land: '+esc(v.country)+'.</p>':'')+'<p>Bronclaims en locatie zijn niet automatisch extern geverifieerd. Controleer plaats en land; bestaande kaartkandidaten blijven behouden; overeenkomstige zoekkandidaten worden bijgewerkt. Opgeslagen activiteiten blijven ongewijzigd.</p><label class="rm217-check"><input name="confirm" type="checkbox" required> Dit is het bedoelde zoekcentrum.</label></div>','Resultaten toevoegen'),confirm=>{
+     if(!confirm.get('confirm')||!ready||trip()!==t||v.place!==captured.place||v.country!==captured.country||rm216Request!==captured.request)return;
+     v.center=center;if(parsed.rows.some(x=>x.photo))v.photos=!!confirm.get('loadPhotos');rm217Merge(v,parsed.rows,'import');v.rejected=parsed.rejected;v.status=parsed.rows.length+' locaties geïmporteerd; '+distancePass+' binnen zoekstraal. Broncontrole blijft nodig.';closeModal();render()
+   })
+ }catch(e){toast(e.message)}
+ })
+}
+function rm216Map(rows,v,action='rm216-detail',offerOnline=true){
  const coords=rows.filter(r=>rm216Coord(r.lat,r.lon));if(!coords.length)return '<p>Geen coördinaten voor de kaart.</p>';
  const proj=(lat,lon)=>[(lon+180)/360,(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2],base=(v.center?.lon??coords[0].lon),unwrap=lon=>base+((lon-base+540)%360)-180;
  const pts=coords.map(x=>({x,p:proj(x.lat,unwrap(x.lon))}));const xs=pts.map(x=>x.p[0]),ys=pts.map(x=>x.p[1]);
  const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2,span=Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),.0001),z=Math.max(0,Math.min(15,Math.floor(Math.log2(1.4/span)))),n=2**z,left=cx*n-1,top=cy*n-1,tiles=[];
  const key=rm216KeyValue();
  if(v.mapOnline&&key)for(let yy=Math.floor(top);yy<Math.ceil(top+2);yy++)for(let xx=Math.floor(left);xx<Math.ceil(left+2);xx++){if(yy<0||yy>=n)continue;const u='https://maps.geoapify.com/v1/tile/osm-bright/'+z+'/'+((xx%n+n)%n)+'/'+yy+'.png?apiKey='+encodeURIComponent(key);tiles.push('<img class="rm216-tile" alt="" src="'+esc(u)+'" style="left:'+((xx-left)*50)+'%;top:'+((yy-top)*50)+'%">')}
- return '<div class="rm216-map" aria-label="Locatieoverzicht">'+tiles.join('')+pts.map(({x,p},i)=>btn(String(i+1),'rm216-detail','rm216-pin '+(v.selected.has(x.id)?'chosen':''),'data-id="'+esc(x.id)+'" style="left:'+((p[0]*n-left)*50)+'%;top:'+((p[1]*n-top)*50)+'%" aria-label="'+esc(x.name)+'"')).join('')+'</div><small>'+(v.mapOnline&&key?'Kaarttegels: Geoapify · © OpenMapTiles · © OpenStreetMap-bijdragers. Ontbrekende tegels: alleen relatieve posities.':'Schematische locaties, geen achtergrondkaart. Alleen onderlinge posities.')+'</small>'+(!v.mapOnline&&key?btn('Laad kaartachtergrond','rm216-map-online','rf-link'):'')+'<div class="rm216-map-legend">'+coords.map((x,i)=>btn((i+1)+'. '+x.name,'rm216-detail','rf-link','data-id="'+esc(x.id)+'"')).join('')+'</div>'
+ return '<div class="rm216-map" aria-label="Locatieoverzicht">'+tiles.join('')+pts.map(({x,p},i)=>btn(String(i+1),action,'rm216-pin '+esc(x.category)+' '+(v.selected.has(x.id)?'chosen':''),'data-id="'+esc(x.id)+'" style="left:'+((p[0]*n-left)*50)+'%;top:'+((p[1]*n-top)*50)+'%" aria-label="'+esc(x.name)+'"')).join('')+'</div><small>'+(v.mapOnline&&key?'Kaarttegels: Geoapify · © OpenMapTiles · © OpenStreetMap-bijdragers. Ontbrekende tegels: alleen relatieve posities.':'Schematische locaties, geen achtergrondkaart. Alleen onderlinge posities.')+'</small>'+(!v.mapOnline&&key&&offerOnline?btn('Laad kaartachtergrond','rm216-map-online','rf-link'):'')+'<div class="rm216-map-legend">'+coords.map((x,i)=>btn((i+1)+'. '+x.name,action,'rf-link','data-id="'+esc(x.id)+'"')).join('')+'</div>'
 }
-function rm216Nav(t,which){return '<nav class="rm216-subnav">'+[['discover','Ontdekken'],['inplan','Inplanlijst · '+t.activities.filter(x=>!x.date).length],['dossier','Programma']].map(([k,l])=>btn(l,k,'rm216-tab '+(which===k?'active':''),'aria-current="'+(which===k?'page':'false')+'"'+(k==='inplan'?' aria-label="Nog te plannen: '+t.activities.filter(x=>!x.date).length+'"':''))).join('')+'</nav>'}
-function rm216Card(t,x,v){const existing=t.activities.some(a=>a.discovery&&rm216Same(a.discovery,x));return '<article class="rm216-card"><span class="rm216-icon '+x.category+'">'+icon(RM216_GROUPS[x.category][1])+'</span><button class="rm216-cardbody" data-action="rm216-detail" data-id="'+esc(x.id)+'"><strong>'+esc(x.name)+'</strong><span>'+esc(RM216_GROUPS[x.category][0])+(x.km!==null?' · '+x.km.toFixed(1).replace('.',',')+' km':'')+'</span>'+(x.why?'<p>'+esc(x.why)+'</p>':x.description?'<p>'+esc(x.description)+'</p>':'')+'<small class="'+(x.verified?'rm216-confirmed':'')+'">'+(x.verified?'Door jou gecontroleerd':x.origin==='geoapify'?'Kaartkandidaat':'Bronnen nog controleren')+'</small>'+(x.opening.text||x.price||x.membership.text?'<span>'+esc([rm216Text(x.opening.text,75),rm216Text(x.price,50),rm216Text(x.membership.text,60)].filter(Boolean).join(' · '))+'</span>':'')+'</button>'+btn(existing?'✓':v.selected.has(x.id)?'✓':'+','rm216-select','rm216-pick '+(v.selected.has(x.id)||existing?'chosen':''),'data-id="'+esc(x.id)+'" aria-label="'+esc(existing?'Al toegevoegd':v.selected.has(x.id)?'Deselecteer '+x.name:'Selecteer '+x.name)+'" '+(existing?'disabled':'')+' aria-pressed="'+v.selected.has(x.id)+'"')+'</article>'}
-function rm216Discover(t){const v=rm216View(t),rows=rm216Rank(v.results,v),top=rows.filter(x=>x.verified),others=rows.filter(x=>!x.verified);return rfHeader('Ontdekken','Zoek bijzondere uitstapjes. Kwaliteit gaat voor aantallen.',btn('Interesses & bronnen','discoverprefs','rf-link'))+rm216Nav(t,'discover')+'<section class="rm216-search"><div class="rm216-controls"><label>Plaats<input id="rm216-place" value="'+esc(v.place)+'" placeholder="Plaats of bestemming"></label><label>Km<input id="rm216-radius" type="number" min="1" max="200" step="1" value="'+esc(v.radius)+'"></label><label>Datum (optioneel)<input id="rm216-date" type="date" value="'+esc(v.date)+'"></label><label>Interesse<select id="rm216-category"><option value="all">Alle interesses</option>'+Object.entries(RM216_GROUPS).map(([k,g])=>'<option value="'+k+'" '+(v.category===k?'selected':'')+'>'+esc(g[0])+'</option>').join('')+'</select></label></div><div class="rm216-searchline"><label><input type="checkbox" id="rm216-dog" '+(v.dog?'checked':'')+'> Honden mee</label>'+btn('Huidige locatie','rm216-gps','rf-link')+'</div><div class="rm216-searchline">'+btn(v.pending?'Zoeken…':'Zoek kaartlocaties','rm216-search','button',v.pending?'disabled':'')+btn('Uitgebreid ontdekken','rm216-research','subtle')+'</div>'+(v.choices.length?'<div class="rm216-geocodes">'+v.choices.map((x,i)=>btn(x.label,'rm216-center','rf-link','data-index="'+i+'"')).join('')+'</div>':'')+(v.center?'<small>Zoekcentrum: '+esc(v.center.label||v.place)+'</small>':'')+(v.status?'<p class="rm216-status" role="status">'+esc(v.status)+'</p>':'')+'</section><div class="rm216-resulthead"><h2>'+rows.length+' '+(rows.length===1?'locatie':'locaties')+'</h2><div class="rm216-toggle">'+btn('Lijst','rm216-view','rm216-tab '+(v.view==='list'?'active':''),'data-value="list"')+btn('Kaart','rm216-view','rm216-tab '+(v.view==='map'?'active':''),'data-value="map"')+'</div></div>'+(rows.length?(v.view==='map'?rm216Map(rows,v):'')+(top.length?'<h3>Onderbouwde aanbevelingen</h3>'+top.map(x=>rm216Card(t,x,v)).join(''):'')+(others.length?'<h3>Nog controleren</h3>'+others.map(x=>rm216Card(t,x,v)).join(''):''):'<p class="rm216-empty">Nog geen passende locaties. Kies een zoekmethode; er worden geen fictieve suggesties getoond.</p>')+(v.source==='geoapify'?'<p class="small">Locatiegegevens: '+rm215External('https://www.geoapify.com/','Geoapify','link')+' · '+rm215External('https://www.openstreetmap.org/copyright','© OpenStreetMap-bijdragers','link')+'</p>':'')+(rows.some(x=>v.selected.has(x.id))?'<div class="rm216-selection">'+btn('Naar Inplanlijst · '+rows.filter(x=>v.selected.has(x.id)).length,'rm216-add','button')+btn('Wis selectie','rm216-clear','rf-link')+'</div>':'')}
-function rm216Add(t,rows){let n=0;for(const x of rows){if(t.activities.some(a=>a.discovery&&rm216Same(a.discovery,x)))continue;const d=rm216Normalize(x,x.origin);if(!d)continue;d.checked=!!x.checked;t.activities.push({id:uid(),title:d.name,type:d.category==='food'?'Restaurant':d.category==='event'?'Evenement':d.category==='activity'?'Activiteit':'Bezienswaardigheid',date:'',time:'',endTime:'',timeMode:'flex',status:'Voorlopig',address:d.address||d.lat+','+d.lon,website:d.website,mapsLink:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(d.lat+','+d.lon),info:d.description,discovery:d});n++}return n}
-function rm216Queue(t){const v=rm216View(t),rows=t.activities.filter(x=>!x.date);for(const id of v.queue)if(!rows.some(x=>x.id===id))v.queue.delete(id);return rfHeader('Inplanlijst','Bewaar ideeën en plan ze later in.',btn('+ Idee','add-activity','rf-link'))+rm216Nav(t,'inplan')+'<div class="rm216-resulthead"><h2>'+rows.length+' nog te plannen</h2>'+btn(v.queue.size===rows.length&&rows.length?'Niets selecteren':'Selecteer alles','rm216-queue-all','rf-link')+'</div>'+rows.map(x=>'<article class="rm216-card"><span class="rm216-icon '+(x.discovery?.category||'scenery')+'">'+icon(x.discovery?RM216_GROUPS[x.discovery.category]?.[1]||'pin':'pin')+'</span><button class="rm216-cardbody" data-action="rm215-event-detail" data-link="activity:'+esc(x.id)+'"><strong>'+esc(x.title)+'</strong><span>'+esc(x.address||x.type||'')+'</span>'+(x.previousPlan?.date?'<small>Eerder: '+esc(formatDate(x.previousPlan.date))+(x.previousPlan.time?' · '+esc(x.previousPlan.time):'')+'</small>':'')+'</button>'+btn(v.queue.has(x.id)?'✓':'+','rm216-queue-pick','rm216-pick '+(v.queue.has(x.id)?'chosen':''),'data-id="'+esc(x.id)+'" aria-label="Selecteer '+esc(x.title)+'" aria-pressed="'+v.queue.has(x.id)+'"')+'</article>').join('')+(!rows.length?'<p class="rm216-empty">Nog geen ideeën. Kies locaties bij Ontdekken of voeg zelf een idee toe.</p>':'')+(v.queue.size?'<div class="rm216-selection">'+btn('Inplannen · '+v.queue.size,'rm216-plan','button')+btn('Verwijder','rm216-delete-batch','rf-link')+'</div>':'')}
+function rm216Nav(t,which){
+ return '<nav class="rm216-subnav" aria-label="Uitstapjes">'+[['discover','Ontdekken'],['inplan','Inplanlijst'],['dossier','Programma']].map(([k,l])=>btn(l,k,'rm216-tab '+(which===k?'active':''),'aria-current="'+(which===k?'page':'false')+'"'+(k==='inplan'?' aria-label="Inplanlijst: '+t.activities.filter(x=>!x.date).length+' ideeën"':''))).join('')+'</nav>'
+}
+function rm216Card(t,x,v){
+ const existing=t.activities.find(a=>a.discovery&&rm216Same(a.discovery,x));
+ return '<article class="rm216-card rm217-result">'+rm217Image(x,v)+'<div class="rm217-resultbody"><button class="rm216-cardbody" data-action="rm216-detail" data-id="'+esc(x.id)+'"><strong>'+esc(x.name)+'</strong><span class="rm217-category"><span class="rm216-icon '+x.category+'">'+icon(RM216_GROUPS[x.category][1])+'</span>'+esc(RM216_GROUPS[x.category][0])+(x.km!==null?' · '+x.km.toFixed(1).replace('.',',')+' km':'')+'</span>'+(x.why?'<p>'+esc(x.why)+'</p>':x.description?'<p>'+esc(x.description)+'</p>':'')+'</button>'+rm217FactSummary(x,v.date)+'<small class="'+(x.verified?'rm216-confirmed':'')+'">'+(x.verified?'Door jou gecontroleerd':x.origin==='geoapify'?'Kaartkandidaat':'Bronnen nog controleren')+'</small><div class="rm217-cardactions">'+btn(existing?(existing.discoveryPreference==='maybe'?'Alternatief ✓':'Bewaard ✓'):v.selected.has(x.id)?'Geselecteerd ✓':'+ Selecteer','rm216-select','rm217-pick '+(v.selected.has(x.id)||existing?'chosen':''),'data-id="'+esc(x.id)+'" '+(existing?'disabled':'')+' aria-pressed="'+v.selected.has(x.id)+'"')+(!existing?btn('Misschien','rm217-maybe','rf-link','data-id="'+esc(x.id)+'"'):'')+(!existing?btn('Verberg','rm217-hide','rf-link','data-id="'+esc(x.id)+'" aria-label="Niet interessant: '+esc(x.name)+'"'):'')+'</div></div></article>'
+}
+function rm216Discover(t){
+ const v=rm216View(t);v.hidden=new Set(t.discoveryDismissed||[]);
+ const rows=rm216Rank(v.results,v),top=rows.filter(x=>x.verified),others=rows.filter(x=>!x.verified);
+ return rfHeader('Ontdekken','Vind uitstapjes rond je zoeklocatie.',btn('Interesses & bronnen','discoverprefs','rf-link'))+rm216Nav(t,'discover')+
+ (navigator.onLine===false?'<p class="rm217-note">Offline · eerder bewaarde locaties en Reisprogramma blijven beschikbaar. Zoeken en externe foto’s vereisen internet.</p>':'')+
+ '<section class="rm216-search"><div class="rm217-location"><label>Plaats<input id="rm216-place" value="'+esc(v.place)+'" placeholder="Plaats of regio"></label><label>Land<input id="rm216-country" value="'+esc(v.country)+'" placeholder="Land"></label><label>Km<input id="rm216-radius" type="number" min="1" max="200" step="1" value="'+esc(v.radius)+'"></label></div><div class="rm217-date"><label>Datum<input id="rm216-date" type="date" value="'+esc(v.date)+'"></label>'+btn('Wis','rm217-clear-date','rf-link','aria-label="Wis zoekdatum"')+btn('Huidige locatie','rm216-gps','rf-link')+'</div><h3>Interesses</h3><div class="rm217-interests">'+btn('Alle','rm217-category','rm217-interest all '+(!v.categories.length?'chosen':''),'data-value="all" aria-pressed="'+(!v.categories.length)+'"')+Object.entries(RM216_GROUPS).map(([k,g])=>'<button class="rm217-interest '+k+(v.categories.includes(k)?' chosen':'')+'" data-action="rm217-category" data-value="'+k+'" aria-pressed="'+v.categories.includes(k)+'">'+icon(g[1])+'<span>'+esc(g[0])+'</span>'+(v.categories.includes(k)?'<span aria-hidden="true">✓</span>':'')+'</button>').join('')+'</div><details class="rm217-options" '+(v.timeLimit||v.setting||v.openOnly||v.benefitOnly?'open':'')+'><summary>Extra voorkeuren</summary><div class="rm217-extra"><label>Beschikbare tijd<select id="rm217-time">'+[['','Onbeperkt'],['120','1–2 uur'],['240','Halve dag'],['480','Hele dag']].map(([k,l])=>'<option value="'+k+'" '+(v.timeLimit===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label>Binnen / buiten<select id="rm217-setting">'+[['','Alle'],['indoor','Binnen'],['outdoor','Buiten']].map(([k,l])=>'<option value="'+k+'" '+(v.setting===k?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label class="rm217-check"><input id="rm217-open" type="checkbox" '+(v.openOnly?'checked':'')+(!v.date?' disabled':'')+'> Open op datum</label><label class="rm217-check"><input id="rm217-benefit" type="checkbox" '+(v.benefitOnly?'checked':'')+'> Kaartvoordeel</label></div></details><label class="rm217-check"><input type="checkbox" id="rm216-dog" '+(v.dog?'checked':'')+'> Honden mee</label><div class="rm217-searchactions">'+btn(v.pending?'Zoeken…':'Zoek kaartlocaties','rm216-search','subtle',v.pending?'disabled':'')+btn('Uitgebreid ontdekken','rm216-research','button')+'</div>'+(!rm216KeyValue()?'<p class="rm217-note">Kaartzoeken vereist een Geoapify-sleutel. Uitgebreid ontdekken werkt zonder sleutel. '+btn('Sleutel instellen','rm217-geo-settings','rf-link')+'</p>':'')+(v.choices.length?'<div class="rm216-geocodes"><strong>Kies plaats en land</strong>'+v.choices.map((x,i)=>btn(x.label,'rm216-center','rf-link','data-index="'+i+'"')).join('')+'</div>':'')+(v.center?'<small>Zoekcentrum: '+esc(v.center.label||v.place)+(v.center.country?' · '+esc(v.center.country):'')+'</small>':'')+(v.status?'<p class="rm216-status" role="status">'+esc(v.status)+'</p>':'')+'</section>'+
+ '<div class="rm216-resulthead"><h2>'+rows.length+' '+(rows.length===1?'locatie':'locaties')+'</h2><div class="rm216-toggle">'+btn('Lijst','rm216-view','rm216-tab '+(v.view==='list'?'active':''),'data-value="list"')+btn('Kaart','rm216-view','rm216-tab '+(v.view==='map'?'active':''),'data-value="map"')+'</div></div>'+
+ (v.results.length?'<div class="rm217-resulttools">'+btn(v.photos?'Foto’s uit':'Foto’s tonen','rm217-photos','rf-link')+btn('Nieuwe zoeklijst','rm217-new-search','rf-link')+(v.hidden.size?btn('Verborgen herstellen ('+v.hidden.size+')','rm217-unhide','rf-link'):'')+'</div><p class="rm217-note">'+v.results.length+' kandidaten uit '+esc(v.source||'onderzoek')+'; '+rows.filter(x=>rm217Photo(x.photo)).length+' met fotoverwijzing; '+rows.length+' getoond na filters, dubbelingen en limiet. Geen garantie dat alle locaties zijn gevonden.'+(v.mergeOmitted?' '+v.mergeOmitted+' extra bronverwijzingen niet samengevoegd vanwege de limiet; oorspronkelijke onderzoeksbronnen behouden.':'')+(v.photos?' Foto’s worden bij de bron geladen.':'')+'</p>':'')+
+ (rows.length?(v.view==='map'?rm216Map(rows,v):'')+(top.length?'<h3>Onderbouwde aanbevelingen</h3>'+top.map(x=>rm216Card(t,x,v)).join(''):'')+(others.length?'<h3>Nog controleren</h3>'+others.map(x=>rm216Card(t,x,v)).join(''):''):'<p class="rm216-empty">'+(v.pending?'Zoeken…':v.results.length?'Geen kandidaten voldoen aan de huidige filters. Pas ze aan of doe nieuw onderzoek.':v.status?'Geen resultaten beschikbaar. Bekijk de status bij het zoekformulier.':'Kies een zoekmethode.')+'</p>')+
+ (v.source.includes('geoapify')?'<p class="small">Kaartdata: '+rm215External('https://www.geoapify.com/','Geoapify','link')+' · '+rm215External('https://www.openstreetmap.org/copyright','© OpenStreetMap-bijdragers','link')+'</p>':'')+
+ (rows.some(x=>v.selected.has(x.id))?'<div class="rm216-selection">'+btn('Naar Inplanlijst · '+rows.filter(x=>v.selected.has(x.id)).length,'rm216-add','button')+btn('Wis selectie','rm216-clear','rf-link')+'</div>':'')
+}
+function rm216Add(t,rows,preference='yes'){
+ let n=0;for(const x of rows){if(t.activities.some(a=>a.discovery&&rm216Same(a.discovery,x)))continue;const d=rm216Normalize(x,x.origin);if(!d)continue;d.checked=!!x.checked;t.activities.push({id:uid(),title:d.name,type:d.category==='food'?'Restaurant':d.category==='event'?'Evenement':d.category==='activity'?'Activiteit':'Bezienswaardigheid',date:'',time:'',endTime:'',timeMode:'flex',status:'Voorlopig',address:d.address||d.lat+','+d.lon,website:d.website,mapsLink:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(d.lat+','+d.lon),info:d.description,directPhone:d.phone||'',discovery:d,discoveryPreference:preference});n++}return n
+}
+function rm216Queue(t){
+ const v=rm216View(t),all=t.activities.filter(x=>!x.date);
+ const rows=all.filter(x=>v.queueFilter==='all'||(x.discoveryPreference==='maybe'?'maybe':'yes')===v.queueFilter).sort((a,b)=>{
+   if(v.queueSort==='category')return (a.discovery?.category||a.type||'').localeCompare(b.discovery?.category||b.type||'')||a.title.localeCompare(b.title);
+   if(v.queueSort==='duration')return (a.discovery?.durationMinutes??Infinity)-(b.discovery?.durationMinutes??Infinity)||a.title.localeCompare(b.title);
+   if(v.queueSort==='distance'&&v.center)return (rm216Dist(v.center,a.discovery)??Infinity)-(rm216Dist(v.center,b.discovery)??Infinity)||a.title.localeCompare(b.title);
+   return a.title.localeCompare(b.title,'nl')
+ });
+ for(const id of v.queue)if(!all.some(x=>x.id===id))v.queue.delete(id);
+ const pins=rows.filter(x=>x.discovery).map(x=>({...x.discovery,id:x.id,name:x.title}));
+ return rfHeader('Inplanlijst','Bewaar ideeën en plan ze later in.',btn('+ Locatie of link','rm217-link','rf-link')+btn('+ Idee','add-activity','rf-link'))+rm216Nav(t,'inplan')+'<div class="rm216-resulthead"><h2>'+all.length+' ideeën</h2><div class="rm216-toggle">'+btn('Lijst','rm217-queue-view','rm216-tab '+(v.queueView==='list'?'active':''),'data-value="list"')+btn('Kaart','rm217-queue-view','rm216-tab '+(v.queueView==='map'?'active':''),'data-value="map"')+'</div></div><div class="rm217-resulttools">'+[['all','Alle'],['yes','Wil bezoeken'],['maybe','Misschien']].map(([k,l])=>btn(l,'rm217-queue-filter','rm217-inline '+(v.queueFilter===k?'active':''),'data-value="'+k+'"')).join('')+'</div><div class="rm217-resulttools"><span>Sorteer:</span>'+[['name','Naam'],['category','Groep'],['duration','Duur'],...(v.center?[['distance','Afstand']]:[])].map(([k,l])=>btn(l,'rm217-queue-sort','rm217-inline '+(v.queueSort===k?'active':''),'data-value="'+k+'"')).join('')+btn(v.photos?'Foto’s uit':'Foto’s tonen','rm217-photos','rf-link')+btn(rows.length&&rows.every(a=>v.queue.has(a.id))?'Deselecteer getoonde':'Selecteer getoonde','rm217-queue-all','rf-link')+'</div>'+(v.queueView==='map'?(pins.length?rm216Map(pins,{...v,selected:v.queue},'rm217-activity-map'):'<p>Geen bekende coördinaten in deze selectie.</p>'):'')+
+ rows.map(x=>'<article class="rm216-card rm217-result">'+(x.discovery?rm217Image(x.discovery,v):x.discoveryPhoto?rm217Image({name:x.title,photo:x.discoveryPhoto,category:'scenery'},v):'<div class="rm217-photo-placeholder">Geen foto beschikbaar</div>')+'<div class="rm217-resultbody"><button class="rm216-cardbody" data-action="rm215-event-detail" data-link="activity:'+esc(x.id)+'"><strong>'+esc(x.title)+'</strong><span>'+esc(x.address||x.type||'')+'</span>'+(x.previousPlan?.date?'<small>Eerder: '+esc(formatDate(x.previousPlan.date))+'</small>':'')+'</button>'+(x.discovery?rm217FactSummary(x.discovery,''):'')+'<div class="rm217-cardactions">'+btn(v.queue.has(x.id)?'Geselecteerd ✓':'Selecteer','rm216-queue-pick','rm217-pick '+(v.queue.has(x.id)?'chosen':''),'data-id="'+esc(x.id)+'" aria-pressed="'+v.queue.has(x.id)+'"')+btn(x.discoveryPreference==='maybe'?'Misschien':'Wil bezoeken','rm217-queue-review','rf-link','data-id="'+esc(x.id)+'"')+'</div></div></article>').join('')+(!rows.length?'<p class="rm216-empty">Geen ideeën in deze selectie.</p>':'')+(v.queue.size?'<div class="rm216-selection">'+btn('Inplannen · '+v.queue.size,'rm216-plan','button')+btn('Verwijder','rm216-delete-batch','rf-link')+'</div>':'')
+}
 function rm216Plan(t,ids,date){if(!rm216Date(date)||t.start&&date<t.start||t.end&&date>t.end)return 0;let n=0;for(const x of t.activities.filter(x=>ids.includes(x.id)&&!x.date)){rm215InvalidateChanged(t,'activity',x,{...x,date});x.date=date;x.time='';x.endTime='';x.timeMode='flex';n++}return n}
-function rm216PlanModal(t,ids){if(!ids.length)return;openModal('Inplannen · '+ids.length,modalForm(modalField('date','Reisdag',t.start||'','date','required '+(t.start?'min="'+esc(t.start)+'" ':'')+(t.end?'max="'+esc(t.end)+'"':'') )+'<p class="small full-row">Zonder vast tijdstip. Controleer openingstijden voor de gekozen dag; eerdere boekingen worden niet gewijzigd.</p>','Inplannen'),fd=>{const n=rm216Plan(t,ids,String(fd.get('date')||''));if(!n){toast('Kies een geldige reisdag.');return}rm216View(t).queue.clear();change();closeModal();render();toast(n+' ingepland')})}
+function rm216PlanModal(t,ids){
+ if(!ids.length)return;
+ const finish=date=>{const n=rm216Plan(t,ids,date);if(!n){toast('Kies een geldige reisdag.');return}rm216View(t).queue.clear();change();closeModal();render();toast(n+' ingepland')};
+ openModal('Inplannen · '+ids.length,modalForm(modalField('date','Reisdag',selectedDay(t)||t.start||'','date','required '+(t.start?'min="'+esc(t.start)+'" ':'')+(t.end?'max="'+esc(t.end)+'"':''))+'<p class="small full-row">Flexibel, zonder automatisch tijdstip. Controle per gekozen dag volgt.</p>','Controleer dag'),fd=>{
+   const date=String(fd.get('date')||'');
+   if(!rm216Date(date)||t.start&&date<t.start||t.end&&date>t.end){toast('Kies een geldige reisdag.');return}
+   const checks=t.activities.filter(a=>ids.includes(a.id)&&!a.date).map(a=>({name:a.title,issues:rm217PlanIssues(a,date)})).filter(x=>x.issues.length);
+   if(!checks.length){finish(date);return}
+   openModal('Controle '+formatDate(date),modalForm('<div class="full-row">'+checks.map(x=>'<p><strong>'+esc(x.name)+'</strong><br>'+esc(x.issues.join(' · '))+'</p>').join('')+'<label class="rm217-check"><input type="checkbox" name="confirm" required> Ik plan bewust voorlopig in.</label></div>','Toch inplannen'),confirm=>{if(confirm.get('confirm'))finish(date)})
+ })
+}
 function rm216Unplan(t,x){if(!x?.date)return false;x.previousPlan={date:x.date,time:x.time||'',endTime:x.endTime||'',timeMode:x.timeMode||''};rm215InvalidateChanged(t,'activity',x,{...x,date:''});x.date='';x.time='';x.endTime='';x.timeMode='flex';return true}
 function rm216Remove(t,ids){const keys=ids.map(id=>'activity:'+id);for(const x of t.activities.filter(a=>ids.includes(a.id)))for(const r of t.routeSegments)if([r.fromEvent,r.toEvent].some(id=>id?.startsWith('activity:'+x.id+':')))r.needsReview=true;
  for(const d of t.docs){const all=docLinkKeys(d);if(all.some(k=>keys.includes(k)))setDocLinks(t,d,all.filter(k=>!keys.includes(k)))}
@@ -2676,19 +2793,43 @@ function rm216Remove(t,ids){const keys=ids.map(id=>'activity:'+id);for(const x o
  t.activities=t.activities.filter(x=>!ids.includes(x.id));rm216View(t).queue.clear()
 }
 function rm216ConfirmRemove(t,ids){openModal('Uit reis verwijderen?','<p>'+ids.length+' activiteit(en) worden verwijderd. Bijlagen en notities blijven behouden als reisinformatie. Externe reserveringen worden niet geannuleerd.</p><div class="dialog-actions">'+btn('Annuleren','close','subtle')+btn('Verwijderen','rm216-confirm-delete','danger','data-ids="'+esc(JSON.stringify(ids))+'"')+'</div>')}
-function rm216PrefsPage(t){const p=rm216Prefs();return rfHeader('Interesses & zoekbronnen','Deze instellingen gelden voor alle reizen.',btn('Beheer','manage','rf-link'))+'<section class="rm216-search"><h2>Interesseprofiel</h2><form id="rm216-prefs-form">'+Object.entries(RM216_GROUPS).map(([k,g])=>'<label class="rm216-pref"><span>'+esc(g[0])+'</span><select name="'+k+'">'+[['high','Hoog'],['normal','Normaal'],['off','Uit']].map(([v,l])=>'<option value="'+v+'" '+(p.interests[k]===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>').join('')+'<label>Lidmaatschappen / kaarten<input name="cards" value="'+esc(p.cards)+'" maxlength="200"></label><h2>Geoapify</h2><p class="small">Voeg een eigen browser-API-sleutel toe en beperk deze bij Geoapify tot het domein van je Reismanager. Alleen bij een bewuste zoekactie of laden van de kaartachtergrond wordt Geoapify benaderd. Een browserkey is zichtbaar in netwerkverkeer; geen geheime serversleutel invoeren.</p><label>Sleutel '+(rm216KeyValue()?'(ingesteld)':'(niet ingesteld)')+'<input name="geoKey" type="password" autocomplete="off" maxlength="250" placeholder="Nieuwe sleutel"></label><label class="rm216-searchline"><input type="checkbox" name="persist" '+(p.geoKey?'checked':'')+'> Bewaar sleutel in versleutelde reiskluis (alle apparaten)</label><div class="rm216-searchline">'+btn('Sleutel wissen','rm216-key-clear','rf-link','type="button"')+'<button class="button" type="submit">Bewaren</button></div></form><details><summary>Hoe wordt kwaliteit beoordeeld?</summary><p>Interesse 25%, bijzonderheid 25%, betrouwbaarheid 20%, bezoekdatum 15%, afstand 10%, prijs/kaartvoordeel 5%. Ontbrekende onderbouwing krijgt geen bewijs-punten. Alleen handmatig bevestigde broncontrole met passende, openbare toegang en bij gekozen datum bevestigd open kan onderbouwd heten. Maximaal 20 resultaten, maximaal 10 ongecontroleerde kaartkandidaten van Geoapify.</p></details><p>'+rm215External('https://www.geoapify.com/','Geoapify','link')+' '+rm215External('https://www.historichouses.org/','Historic Houses','link')+'</p></section>'}
+function rm216PrefsPage(t){const p=rm216Prefs();return rfHeader('Interesses & zoekbronnen','Deze instellingen gelden voor alle reizen.',btn('Beheer','manage','rf-link'))+'<section class="rm216-search"><h2>Interesseprofiel</h2><p>Hoog, normaal en uit beïnvloeden de rangschikking; de actieve zoekselectie bepaalt welke groepen je ziet.</p><form id="rm216-prefs-form">'+Object.entries(RM216_GROUPS).map(([k,g])=>'<label class="rm216-pref"><span>'+esc(g[0])+'</span><select name="'+k+'">'+[['high','Hoog'],['normal','Normaal'],['off','Uit']].map(([v,l])=>'<option value="'+v+'" '+(p.interests[k]===v?'selected':'')+'>'+l+'</option>').join('')+'</select></label>').join('')+'<label>Lidmaatschappen / kaarten<input name="cards" value="'+esc(p.cards)+'" maxlength="200"></label><label class="rm217-check"><input type="checkbox" name="photos" '+(p.photos?'checked':'')+'> Foto’s standaard laden van externe fotobronnen</label><h2>Geoapify</h2><p class="small">Maak bij MyProjects een project en browser-API-sleutel aan. Beperk de sleutel bij Geoapify tot het domein van je Reismanager. Plak de sleutel hier, bewaar en test. Alleen bij een bewuste zoekactie of laden van de kaartachtergrond wordt Geoapify benaderd. Een browserkey is zichtbaar in netwerkverkeer; geen geheime serversleutel invoeren.</p><label>Sleutel '+(rm216KeyValue()?'(ingesteld)':'(niet ingesteld)')+'<input name="geoKey" type="password" autocomplete="off" maxlength="250" placeholder="Nieuwe sleutel"></label><label class="rm216-searchline"><input type="checkbox" name="persist" '+(p.geoKey?'checked':'')+'> Bewaar sleutel in versleutelde reiskluis (alle apparaten)</label><div class="rm216-searchline">'+btn('Sleutel wissen','rm216-key-clear','rf-link','type="button"')+btn('Test bewaarde sleutel','rm217-key-test','rf-link','type="button"')+'<button class="button" type="submit">Bewaren</button></div></form><details><summary>Hoe wordt kwaliteit beoordeeld?</summary><p>Interesse 25%, bijzonderheid 25%, betrouwbaarheid 20%, bezoekdatum 15%, afstand 10%, prijs/kaartvoordeel 5%. Ontbrekende onderbouwing krijgt geen bewijs-punten. Alleen handmatig bevestigde broncontrole met passende, openbare toegang en bij gekozen datum bevestigd open kan onderbouwd heten. Maximaal 20 resultaten, maximaal 10 ongecontroleerde kaartkandidaten van Geoapify.</p></details><p>'+rm215External('https://myprojects.geoapify.com/','Geoapify-sleutel aanvragen','link')+' '+rm215External('https://www.historichouses.org/','Historic Houses','link')+'</p></section>'}
 function rm216Action(a,b,t){const v=rm216View(t),id=b.dataset.id,x=v.results.find(x=>x.id===id),act=t.activities.find(x=>x.id===id);switch(a){
 case 'rm216-search':rm216Search(t);break;
 case 'rm216-center':{const c=v.choices[Number(b.dataset.index)];if(c){v.center=c;v.choices=[];rm216Search(t,true)}break}
-case 'rm216-gps':{rm216Read(t);if(!navigator.geolocation){toast('Locatie niet beschikbaar. Vul een plaats in.');break}const request=++rm216Request;navigator.geolocation.getCurrentPosition(p=>{if(!ready||trip()!==t||request!==rm216Request)return;v.center={lat:p.coords.latitude,lon:p.coords.longitude,label:'Huidige locatie'};v.place='Huidige locatie';v.choices=[];v.status='Locatie bepaald. Kies een zoekmethode.';render()},()=>toast('Locatie niet beschikbaar. Vul een plaats in.'),{timeout:12000});break}
+case 'rm216-gps':{rm216Read(t);if(v.selected.size&&typeof window.confirm==='function'&&!window.confirm('Niet opgeslagen zoekselectie wissen en vanaf huidige locatie zoeken?'))break;if(!navigator.geolocation){toast('Locatie niet beschikbaar. Vul een plaats in.');break}const request=++rm216Request;navigator.geolocation.getCurrentPosition(p=>{if(!ready||trip()!==t||request!==rm216Request)return;rm217ClearSearch(v);v.center={lat:p.coords.latitude,lon:p.coords.longitude,label:'Huidige locatie'};v.place='Huidige locatie';v.country='';v.choices=[];v.status='Locatie bepaald. Kies een zoekmethode.';render()},()=>toast('Locatie niet beschikbaar. Vul een plaats in.'),{timeout:12000});break}
 case 'rm216-research':rm216ImportModal(t);break;
 case 'rm216-copy':{const e=$('#rm216-prompt');if(navigator.clipboard?.writeText)navigator.clipboard.writeText(e.value).then(()=>toast('Zoekopdracht gekopieerd'),()=>{e.select();toast('Selecteer en kopieer de tekst.')});else e.select();break}
 case 'rm216-detail':if(x)rm216Detail(t,x);break;
 case 'rm216-verify':if(x&&x.origin==='import'&&rm216Authoritative(x)){x.checked=!x.checked;closeModal();render();rm216Detail(t,x)}break;
 case 'rm216-view':rm216Read(t);v.view=b.dataset.value==='map'?'map':'list';render();break;
 case 'rm216-map-online':v.mapOnline=true;render();break;
-case 'rm216-select':if(x){rm216Read(t);v.selected.has(id)?v.selected.delete(id):v.selected.add(id);render()}break;
+case 'rm216-select':if(x){rm216Read(t);if(!rm216Rank(v.results,v).some(z=>z.id===id))break;v.selected.has(id)?v.selected.delete(id):v.selected.add(id);render()}break;
 case 'rm216-clear':v.selected.clear();render();break;
+case 'rm217-clear-date':rm216Read(t);v.date='';v.openOnly=false;render();break;
+case 'rm217-category':{rm216Read(t);const k=b.dataset.value;v.categories=k==='all'?[]:v.categories.includes(k)?v.categories.filter(z=>z!==k):[...v.categories,k];v.category='all';v.selected=new Set([...v.selected].filter(id=>rm216Rank(v.results,v).some(r=>r.id===id)));render();break}
+case 'rm217-photos':v.photos=!v.photos;render();break;
+case 'rm217-photos-detail':if(x){v.photos=true;rm216Detail(t,x)}break;
+case 'rm217-photo-edit':if(x)rm217PhotoModal(t,x,null);break;
+case 'rm217-photo-clear':if(act){if(act.discovery)act.discovery.photo=null;else delete act.discoveryPhoto;change();rm215EventDetail(t,'activity:'+act.id)}else if(x){x.photo=null;rm216Detail(t,x)}break;
+case 'rm217-saved-photos':if(act){v.photos=true;rm215EventDetail(t,'activity:'+act.id)}break;
+case 'rm217-saved-photo':if(act)rm217PhotoModal(t,act.discovery||{name:act.title,photo:act.discoveryPhoto},act);break;
+case 'rm217-hide':if(x){t.discoveryDismissed=[...new Set([...(t.discoveryDismissed||[]),rm217Identity(x)])].slice(-1000);v.hidden=new Set(t.discoveryDismissed);v.selected.delete(id);change();closeModal();render();toast('Verborgen voor deze reis')}break;
+case 'rm217-unhide':t.discoveryDismissed=[];v.hidden=new Set();change();render();break;
+case 'rm217-maybe':if(x){const n=rm216Add(t,[x],'maybe');if(n){change();closeModal();render();toast('Bewaard als alternatief')}}break;
+case 'rm217-queue-all':{const visible=t.activities.filter(a=>!a.date&&(v.queueFilter==='all'||(a.discoveryPreference==='maybe'?'maybe':'yes')===v.queueFilter));const all=visible.every(a=>v.queue.has(a.id));for(const a of visible)if(all)v.queue.delete(a.id);else v.queue.add(a.id);render();break}
+case 'rm217-queue-review':if(act&&!act.date){act.discoveryPreference=act.discoveryPreference==='maybe'?'yes':'maybe';change();render()}break;
+case 'rm217-queue-view':v.queueView=b.dataset.value;render();break;
+case 'rm217-queue-sort':v.queueSort=b.dataset.value;render();break;
+case 'rm217-queue-filter':v.queueFilter=b.dataset.value;render();break;
+case 'rm217-activity-map':if(act)rm215EventDetail(t,'activity:'+act.id);break;
+case 'rm217-day-map':rm217DayMap(t,b.dataset.date);break;
+case 'rm217-day-map-online':if(rm216KeyValue()&&navigator.onLine!==false){v.mapOnline=true;rm217DayMap(t,b.dataset.date)}break;
+case 'rm217-link':rm217Link(t);break;
+case 'rm217-new-search':openModal('Nieuwe zoeklijst?', '<p>Niet opgeslagen zoekresultaten en selectie worden gewist. Je Inplanlijst blijft behouden.</p><div class="dialog-actions">'+btn('Annuleren','close','subtle')+btn('Nieuwe lijst','rm217-confirm-clear','button')+'</div>');break;
+case 'rm217-confirm-clear':rm217ClearSearch(v);closeModal();render();break;
+case 'rm217-geo-settings':showPage('discoverprefs');break;
+case 'rm217-key-test':{if(!rm216KeyValue()){toast('Bewaar eerst de sleutel.');break}const thisTrip=t;rm216Api('/v1/geocode/search',{text:'London, United Kingdom',format:'json',limit:1}).then(g=>{if(ready&&trip()===thisTrip)toast(g.results?.length?'Geoapify-verbinding gelukt':'Geoapify antwoordde zonder locatie')},e=>{if(ready&&trip()===thisTrip)toast(e.message||'Verbinding niet gelukt')});break}
 case 'rm216-add':case 'rm216-add-one':{rm216Read(t);const rows=rm216Rank(v.results,v).filter(x=>a==='rm216-add-one'?x.id===id:v.selected.has(x.id));const n=rm216Add(t,rows);v.selected.clear();if(n){change();closeModal();render();toast(n+' naar Inplanlijst')}else toast('Geen nieuwe locaties geselecteerd.');break}
 case 'rm216-queue-pick':if(act&&!act.date){v.queue.has(id)?v.queue.delete(id):v.queue.add(id);render()}break;
 case 'rm216-queue-all':{const rows=t.activities.filter(x=>!x.date);v.queue=v.queue.size===rows.length?new Set():new Set(rows.map(x=>x.id));render();break}
@@ -2701,10 +2842,112 @@ case 'rm216-delete-one':if(act)rm216ConfirmRemove(t,[id]);break;
 case 'rm216-confirm-delete':{let ids;try{ids=JSON.parse(b.dataset.ids)}catch{return true}if(Array.isArray(ids)){rm216Remove(t,ids);change();closeModal();render()}break}
 case 'rm216-key-clear':{rm216Key='';const p=state.central.find(x=>x.id===RM216_PREF_ID);if(p)p.data.geoKey='';for(const k of rm216Views.values())k.mapOnline=false;change();render();break}
 default:return false}return true}
-document.addEventListener('submit',e=>{if(!ready||gateBusy||cloudBusy||e.target.id!=='rm216-prefs-form')return;e.preventDefault();const fd=new FormData(e.target),p=rm216Prefs();for(const k of Object.keys(RM216_GROUPS))if(['high','normal','off'].includes(fd.get(k)))p.interests[k]=fd.get(k);p.cards=rm216Text(fd.get('cards'),200);const key=rm216Text(fd.get('geoKey'),250)||rm216KeyValue();rm216Key=key;p.geoKey=fd.has('persist')?key:'';const old=state.central.find(x=>x.id===RM216_PREF_ID);if(old){old.data=p;old.version=(old.version||1)+1}else state.central.push({id:RM216_PREF_ID,type:'discover-settings',data:p,version:1});change();render();toast('Interesses bewaard')});
+document.addEventListener('submit',e=>{if(!ready||gateBusy||cloudBusy||e.target.id!=='rm216-prefs-form')return;e.preventDefault();const fd=new FormData(e.target),p=rm216Prefs();for(const k of Object.keys(RM216_GROUPS))if(['high','normal','off'].includes(fd.get(k)))p.interests[k]=fd.get(k);p.cards=rm216Text(fd.get('cards'),200);p.photos=fd.has('photos');for(const view of rm216Views.values())view.photos=p.photos;const key=rm216Text(fd.get('geoKey'),250)||rm216KeyValue();rm216Key=key;p.geoKey=fd.has('persist')?key:'';const old=state.central.find(x=>x.id===RM216_PREF_ID);if(old){old.data=p;old.version=(old.version||1)+1}else state.central.push({id:RM216_PREF_ID,type:'discover-settings',data:p,version:1});change();render();toast('Interesses bewaard')});
 
-document.addEventListener('change',e=>{if(!ready||gateBusy||cloudBusy||page!=='discover'||!['rm216-radius','rm216-date','rm216-category','rm216-dog'].includes(e.target.id))return;const v=rm216Read(trip());v.selected=new Set([...v.selected].filter(id=>rm216Rank(v.results,v).some(x=>x.id===id)));if(v.results.length)v.status='Filters toegepast op bestaande resultaten. Zoek opnieuw voor een nieuwe selectie.';render()});
+document.addEventListener('change',e=>{if(!ready||gateBusy||cloudBusy||page!=='discover'||!['rm216-place','rm216-country','rm216-radius','rm216-date','rm216-category','rm216-dog','rm217-time','rm217-setting','rm217-open','rm217-benefit'].includes(e.target.id))return;const v=rm216Read(trip());v.selected=new Set([...v.selected].filter(id=>rm216Rank(v.results,v).some(x=>x.id===id)));if(v.results.length)v.status='Filters toegepast op bestaande resultaten. Zoek opnieuw voor nieuwe kandidaten.';render()});
 
+
+
+// User-reviewed search and source processing. No automatic external verification.
+function rm217Repair(raw){
+ let out='',quote='';
+ for(let i=0;i<raw.length;i++){
+   const c=raw[i];
+   if(quote){
+     if(c==='\\'&&i+1<raw.length){out+=c+raw[++i];continue}
+     if(quote==='"'&&c==='"'||quote==='“'&&c==='”'){out+='"';quote='';continue}
+     // Literal straight quotes within smart-delimited values are ambiguous: leave parser to reject.
+     out+=c;continue
+   }
+   if(c==='"'||c==='“'){quote=c;out+='"';continue}
+   if(c==='\\'&&['[',']'].includes(raw[i+1])){out+=raw[++i];continue}
+   out+=c
+ }
+ return out
+}
+function rm217Photo(p){
+ if(!p||typeof p!=='object')return null;
+ const url=rm216Url(p.url),source=rm216Url(p.source),credit=rm216Text(p.credit,200),license=rm216Text(p.license,80),checkedOn=rm216Date(p.checkedOn);
+ if(!url.startsWith('https://')||!source||!credit||!checkedOn||!/^(?:CC0(?: 1\.0)?|Public Domain(?: Mark 1\.0)?|CC BY(?:-SA)?(?: [1-4]\.0)?|Toestemming(?: bevestigd)?)$/i.test(license))return null;
+ return {url,source,credit,license,checkedOn}
+}
+function rm217Category(v,k){return v.categories?.length?v.categories.includes(k):v.category==='all'||v.category===k}
+function rm217Identity(x){return rmNorm(x.name).slice(0,140)+':'+x.lat.toFixed(4)+':'+x.lon.toFixed(4)+(x.category==='event'&&x.eventFrom?':'+x.eventFrom:'')}
+function rm217IsHidden(v,x){return !!v.hidden?.has(rm217Identity(x))}
+function rm217ExtraFilter(v,x){
+ if(v.timeLimit&&x.durationMinutes&&x.durationMinutes>Number(v.timeLimit))return false;
+ if(v.setting&&x.setting&&x.setting!=='unknown'&&x.setting!=='mixed'&&x.setting!==v.setting)return false;
+ if(v.openOnly&&(!v.date||x.opening.date!==v.date||x.opening.status!=='open'||!rm216Evidence(x,x.opening.source)))return false;
+ if(v.benefitOnly&&(x.membership.status!=='yes'||!rm216Evidence(x,x.membership.source)))return false;
+ return true
+}
+function rm217ClearSearch(v){rm216Request++;v.center=null;v.choices=[];v.results=[];v.selected.clear();v.status='';v.source='';v.rejected=0;v.mergeOmitted=0;v.pending=false;v.mapOnline=false}
+function rm217Merge(v,rows,origin){
+ for(const x of rows){
+   const i=v.results.findIndex(y=>rm216Same(x,y));
+   if(i<0){if(v.results.length<800)v.results.push(x);continue}
+   const prior=v.results[i];
+   // New imported evidence updates only the temporary candidate, never a saved activity.
+   if(prior.origin===x.origin&&x.origin==='geoapify')continue;
+   const preferred=x.origin==='import'?x:prior,other=preferred===prior?x:prior;
+   const sources=[...preferred.sources];for(const src of other.sources)if(!sources.some(y=>y.url===src.url)){if(sources.length<24)sources.push(src);else v.mergeOmitted=(v.mergeOmitted||0)+1;}
+   const merged={...preferred,photo:preferred.photo||other.photo||null,sources,providerIds:[...new Set([...(preferred.providerIds||[]),...(other.providerIds||[])])].slice(0,12)};
+   if(v.selected.delete(prior.id))v.selected.add(merged.id);
+   v.results[i]=merged
+ }
+ v.source=[...new Set([...(v.source?v.source.split(' + '):[]),origin])].join(' + ');
+}
+function rm217Image(x,v){
+ const photo=rm217Photo(x.photo),label=photo?photo.credit+' · '+photo.license+' (volgens bron)':'';
+ if(!photo)return '<div class="rm217-photo-placeholder"><span class="rm216-icon '+x.category+'">'+icon(RM216_GROUPS[x.category]?.[1]||'pin')+'</span><span>Geen foto beschikbaar</span>'+(x.website?rm215External(x.website,'Bekijk website','link'):'')+'</div>';
+ if(!v.photos)return '<div class="rm217-photo-placeholder"><span>Foto beschikbaar</span>'+rm215External(photo.source,'Fotobron','link')+'</div>';
+ return '<figure class="rm217-photo"><img src="'+esc(photo.url)+'" alt="'+esc('Foto: '+x.name)+'" referrerpolicy="no-referrer" loading="lazy" decoding="async"><figcaption>'+esc(label)+' · '+rm215External(photo.source,'Bron','link')+'</figcaption></figure>'
+}
+function rm217FactSummary(x,date){
+ const opening=x.opening||{},member=x.membership||{},duration=x.duration||'',dateMatch=date&&opening.date===date;
+ const status=dateMatch&&opening.status==='open'&&rm216Evidence(x,opening.source)?'Open volgens bron':dateMatch&&opening.status==='closed'&&rm216Evidence(x,opening.source)?'Gesloten volgens bron':opening.text?'Opening: controleer bezoekdatum':'Opening onbekend';
+ return '<div class="rm217-facts"><span>'+esc(status)+(opening.date?' · '+esc(opening.date):'')+'</span><span>'+esc(x.price||'Prijs niet vastgesteld')+'</span><span>'+esc((member.card||'Kaartvoordeel')+': '+(member.status==='yes'?'voordeel gemeld':member.status==='no'?'geen voordeel gemeld':'onbekend'))+'</span>'+'<span>'+esc(duration||'Duur niet vastgesteld')+'</span><span>'+esc(x.dog==='yes'?'Honden toegestaan gemeld':x.dog==='no'?'Honden niet toegestaan gemeld':'Hondenbeleid onbekend')+'</span>'+(x.booking&&x.booking!=='unknown'?'<span>Tickets: '+esc({available:'beschikbaar gemeld',unavailable:'niet beschikbaar gemeld',required:'reserveren'}[x.booking])+'</span>':'')+'</div>'
+}
+function rm217PlanIssues(a,date){
+ const d=a.discovery,issues=[];
+ if(!d)return ['Opening en bezoekduur niet automatisch vastgesteld'];
+ if(d.eventFrom&&date<d.eventFrom||d.eventTo&&date>d.eventTo)issues.push('Datum buiten evenementperiode');
+ if(d.opening.date!==date||d.opening.status!=='open'||!rm216Evidence(d,d.opening.source))issues.push(d.opening.date===date&&d.opening.status==='closed'?'Gesloten op deze dag volgens aangeleverde bron':'Opening op deze dag niet vastgesteld');
+ if(d.booking==='unavailable')issues.push('Tickets niet beschikbaar gemeld');
+ else if(d.booking==='required')issues.push('Reserveren nodig');
+ if(a.previousPlan?.time||a.ref)issues.push('Controleer eerdere reservering of tijd');
+ return issues
+}
+function rm217Link(t){
+ openModal('Locatie of link toevoegen',modalForm(modalField('name','Naam','','text','required maxlength="140"')+modalField('url','Website of Maps-link','','url','maxlength="2000"')+modalField('address','Plaats / adres','','text','maxlength="500"')+'<p class="small full-row">Direct in de Inplanlijst. Geen automatische adres- of fotocontrole.</p>','Toevoegen'),fd=>{
+   const title=rm216Text(fd.get('name'),140),raw=rm216Text(fd.get('url'),2000),url=rm216Url(raw),address=rm216Text(fd.get('address'),500);
+   if(!title||raw&&!url){toast('Vul een naam en eventueel een geldige web-URL in.');return}
+   if(t.activities.some(a=>rmNorm(a.title)===rmNorm(title)&&((url&&(a.website===url||a.mapsLink===url))||address&&a.address===address))){toast('Deze locatie lijkt al in de reis te staan.');return}
+   const maps=url&&rm215MapsUrl(url);t.activities.push({id:uid(),title,type:'Bezienswaardigheid',date:'',time:'',endTime:'',timeMode:'flex',status:'Voorlopig',address,website:maps?'':url,mapsLink:maps||'',info:'',discoveryPreference:'yes'});change();closeModal();render();toast('Naar Inplanlijst')
+ })
+}
+
+function rm217PhotoModal(t,x,act){
+ const old=x.photo||{},title=act?.title||x.name;
+ const licenses=['Kies licentie','CC0','CC0 1.0','Public Domain','CC BY 4.0','CC BY-SA 4.0','CC BY 3.0','CC BY-SA 3.0','Toestemming bevestigd'];
+ openModal('Foto bij '+title,modalForm(modalField('url','HTTPS-afbeeldingslink',old.url||'','url','required maxlength="2000"')+modalField('source','Fotobronpagina',old.source||'','url','required maxlength="2000"')+modalField('credit','Maker / credit',old.credit||'','text','required maxlength="200"')+modalSelect('license','Licentie',licenses,old.license||'Kies licentie')+modalField('checked','Gecontroleerd op',old.checkedOn||new Date().toLocaleDateString('sv-SE'),'date','required')+'<label class="rm217-check full-row"><input name="confirm" type="checkbox" required> Dit is de juiste foto en hergebruik is toegestaan.</label>'+(old.url?btn('Foto verwijderen','rm217-photo-clear','rf-link','type="button" data-id="'+esc(act?.id||x.id)+'"'):'') ,'Foto bewaren'),fd=>{
+   const photo=rm217Photo({url:fd.get('url'),source:fd.get('source'),credit:fd.get('credit'),license:fd.get('license'),checkedOn:fd.get('checked')});
+   if(!photo||!fd.get('confirm')){toast('Controleer fotolink, bron, credit, licentie en datum.');return}
+   if(act){if(act.discovery)act.discovery.photo=photo;else act.discoveryPhoto=photo;change();rm215EventDetail(t,'activity:'+act.id)}
+   else{x.photo=photo;rm216Detail(t,x)}
+ })
+}
+
+function rm217DayMap(t,date){
+ const v=rm216View(t),ordered=rm215DayRows(t,date).filter(r=>r.e?.kind==='activity').map(r=>t.activities.find(a=>a.id===r.e.id)).filter(Boolean),rows=ordered.filter(a=>a.discovery).map(a=>({...a.discovery,id:a.id,name:a.title}));
+ openModal('Kaart · '+formatDate(date),(rows.length?rm216Map(rows,{...v,selected:new Set()},'rm217-activity-map',false):'<p>Geen bekende coördinaten voor geplande uitstapjes.</p>')+(rows.length&&rm216KeyValue()&&!v.mapOnline&&navigator.onLine!==false?btn('Laad kaartachtergrond','rm217-day-map-online','rf-link','data-date="'+esc(date)+'"'):'')+'<p>Dagvolgorde: '+esc(ordered.map(a=>a.title).join(' → ')||'Geen activiteiten')+'</p><p>'+ (ordered.length-rows.length)+' activiteit(en) zonder kaartcoördinaten. Geen route of reistijd berekend.</p><div class="dialog-actions">'+btn('Gereed','close','subtle')+'</div>')
+}
+document.addEventListener('error',e=>{
+ const img=e.target;
+ if(img?.tagName==='IMG'&&img.closest?.('.rm217-photo')){
+   const figure=img.closest('.rm217-photo');img.hidden=true;const note=document.createElement('p');note.textContent='Foto niet beschikbaar bij bron.';figure.prepend(note)
+ }
+},true);
 boot();
 
 window.addEventListener('online',()=>{if(!ready)return;state.offline=false;cloudVerified=false;updateStatus()});window.addEventListener('offline',()=>{if(!ready)return;state.offline=true;cloudVerified=false;updateStatus()});

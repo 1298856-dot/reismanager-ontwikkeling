@@ -21,6 +21,18 @@ const ReisStorage = (() => {
     function safe(x,depth=0){if(depth>40)throw Error('Gegevens te diep genest');if(x&&typeof x==='object'){for(const k of Object.keys(x)){if(['__proto__','constructor','prototype'].includes(k))throw Error('Ongeldige sleutel');safe(x[k],depth+1)}}}
     safe(s);
     if(s.central.some(x=>!x||typeof x.id!=='string'||!x.data||typeof x.data!=='object'))throw Error('Ongeldig bibliotheekitem');
+    const discoveryGroups=['heritage','culture','nature','scenery','activity','event','food'];
+    const bounded=(x,n)=>typeof x==='string'&&x.length<=n;
+    const validWeb=x=>{if(!x)return x==='';try{const u=new URL(x);return bounded(x,2000)&&['https:','http:'].includes(u.protocol)&&!u.username&&!u.password}catch{return false}};
+    const dateOrEmpty=x=>x===''||typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(new Date(x+'T00:00:00Z').getTime())&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+    const pref=s.central.filter(x=>x.id==='rm216:preferences'||x.type==='discover-settings');
+    if(pref.length>1||pref.some(x=>x.id!=='rm216:preferences'||x.type!=='discover-settings'||x.data.version!==1||!bounded(x.data.cards,200)||!bounded(x.data.geoKey,250)||!x.data.interests||discoveryGroups.some(k=>!['high','normal','off'].includes(x.data.interests[k]))))throw Error('Ongeldig interesseprofiel');
+    function validDiscover(d){
+      if(!d||!bounded(d.id,300)||!bounded(d.name,140)||!d.name||!discoveryGroups.includes(d.category)||!Number.isFinite(d.lat)||Math.abs(d.lat)>85.05112878||!Number.isFinite(d.lon)||Math.abs(d.lon)>180||!['geoapify','import'].includes(d.origin)||typeof d.checked!=='boolean'||!['public','private','unknown'].includes(d.access)||!['yes','no','unknown'].includes(d.dog)||!Array.isArray(d.sources)||d.sources.length>8)throw Error('Ongeldige ontdeklocatie');
+      if(!d.sources.every(s=>s&&['official','heritage','tourism','editorial','geoapify','other'].includes(s.kind)&&bounded(s.label,120)&&validWeb(s.url)&&s.url&&dateOrEmpty(s.checkedOn)))throw Error('Ongeldige locatiebron');
+      if(!d.opening||!d.membership||!['open','closed','unknown'].includes(d.opening.status)||!['yes','no','unknown'].includes(d.membership.status)||!dateOrEmpty(d.opening.date)||!dateOrEmpty(d.membership.checkedOn)||!dateOrEmpty(d.eventFrom)||!dateOrEmpty(d.eventTo)||![d.website,d.priceSource,d.dogSource,d.opening.source,d.membership.source].every(validWeb))throw Error('Ongeldige bezoekinformatie');
+      for(const [value,max] of [[d.address,500],[d.description,700],[d.why,500],[d.price,300],[d.duration,100],[d.opening.text,500],[d.membership.card,120],[d.membership.text,500]])if(!bounded(value,max))throw Error('Ongeldige bezoektekst');
+    }
     const profileBases=['Zelf samenstellen','Rondreis','Stedentrip','Weekend'];
     const validProfile=p=>{
       if(!p||typeof p.name!=='string'||!p.name.trim()||p.name.length>100||!profileBases.includes(p.base)||!Number.isInteger(p.version)||p.version<1||!Array.isArray(p.entries)||p.entries.length>500)throw Error('Ongeldig reisprofiel');
@@ -64,6 +76,7 @@ const ReisStorage = (() => {
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts','pouchNames','bags','suppressed'])if(!Array.isArray(t[k]))throw Error('Ontbrekende lijst '+k);
       for(const k of ['docs','notes','records','legs','stays','activities','shopping','extraPeople','routeSegments','healthRecords','insuranceRecords','sosContacts'])if(t[k].some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw Error('Ongeldige lijst '+k);
       for(const k of ['pouchNames','bags','suppressed'])if(t[k].some(x=>typeof x!=='string'))throw Error('Ongeldige lijst '+k);
+      for(const a of t.activities){if(a.discovery!==undefined)validDiscover(a.discovery);if(a.previousPlan!==undefined&&(!a.previousPlan||!dateOrEmpty(a.previousPlan.date)||!bounded(a.previousPlan.time,20)||!bounded(a.previousPlan.endTime,20)||!bounded(a.previousPlan.timeMode,20)))throw Error('Ongeldige eerdere planning')}
       if(t.occasionSnapshots!==undefined){
         if(!Array.isArray(t.occasionSnapshots)||t.occasionSnapshots.length>1000)throw Error('Ongeldige gelegenhedenlijst');
         const selected=new Set();for(const sub of t.occasionSnapshots){validOccSub(sub);if(selected.has(sub.id)||!validId(sub.groupId)||!names(sub.groupName))throw Error('Ongeldige gelegenheidskopie');selected.add(sub.id)}

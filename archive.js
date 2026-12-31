@@ -33,6 +33,8 @@ const ReisArchive=(()=>{
    put('04-Vervoer/Trajecten.csv',csv(t.legs,['name','type','start','time','end','arrival','from','to','bookedVia','bookingPhone']));
    put('05-Verblijven/Verblijven.csv',csv(t.stays,['name','type','start','end','checkin','checkout','bookedVia','bookingPhone']));
    put('06-Activiteiten/Activiteiten.csv',csv(t.activities,['title','date','time','place','bookedVia','bookingPhone']));
+   const discovery=t.activities.filter(a=>a.discovery).map(a=>({id:a.id,title:a.title,date:a.date,time:a.time,address:a.address,discovery:a.discovery,previousPlan:a.previousPlan}));
+   if(discovery.length)put('06-Activiteiten/Ontdekken-en-inplanlijst.json',JSON.stringify(discovery,null,2));
    let i=0;const register=[];
    for(const d of t.docs){
      const {data,...meta}=d;let file='';

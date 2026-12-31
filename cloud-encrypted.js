@@ -223,6 +223,19 @@ function createEncryptedCloud(vault){
    if(h===reg.head[3])return {mode:'resolved',row:reg.head,state:m.candidate};
    const row=await upload(p,sheet,reg,m.candidate);return {mode:'resolved',row,state:m.candidate};
  }
+ // Recovery after restore: no common ancestor is inferred from an unlinked backup.
+ // The chosen live cloud head must still match the preview, and is verified before
+ // making a new immutable revision. This never edits/removes an earlier revision.
+ async function reconnectKeepLocal(p,sheet,s,expectedHead,expectedHash){
+   const reg=await log(await p.rows(sheet));
+   if(!reg.head||reg.head[1]!==expectedHead||reg.head[3]!==expectedHash)throw Error('Cloud intussen gewijzigd. Vergelijk de versies opnieuw.');
+   await download(p,sheet,reg.head);
+   if(await hash(s)===reg.head[3]){
+     const latest=await log(await p.rows(sheet));if(latest.head?.[1]!==expectedHead)throw Error('Cloud intussen gewijzigd. Vergelijk opnieuw.');
+     return {mode:'relinked',row:reg.head,state:snapshot(s)};
+   }
+   const row=await upload(p,sheet,reg,s);return {mode:'reconnect-push',row,state:snapshot(s)};
+ }
  async function sync(p,sheet,link,s,allowInitial=false,skipConfirmedEqual=false){
    const reg=await log(await p.rows(sheet)),h=await hash(s),mode=plan(reg,link,h);
    
@@ -231,5 +244,5 @@ function createEncryptedCloud(vault){
    const restored=await download(p,sheet,reg.head),latest=await log(await p.rows(sheet));if(latest.head?.[1]!==reg.head[1])throw Error('Cloud intussen gewijzigd. Probeer opnieuw.');
    return {mode,row:reg.head,state:restored};
  }
- return {FORMAT,HEADER,canonical,fingerprint,hash,rev,log,plan,loadGIS,authorize,disconnect,connected,account:()=>connected()?account:null,list,create,checkSheet,api,sync,conflict,merge,resolve};
+ return {FORMAT,HEADER,canonical,fingerprint,hash,rev,log,plan,loadGIS,authorize,disconnect,connected,account:()=>connected()?account:null,list,create,checkSheet,api,sync,conflict,merge,resolve,reconnectKeepLocal};
 }

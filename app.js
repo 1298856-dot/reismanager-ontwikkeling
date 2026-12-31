@@ -1,5 +1,5 @@
 "use strict";
-const DEV_VERSION='0.2.17';
+const DEV_VERSION='0.2.18';
 // Device-only display preference; does not enter the travel vault, backups or Google sync.
 const APPEARANCE_KEY='reismanager-appearance-v1';
 const APPEARANCE_MODES=['light','dark','system'];
@@ -1915,22 +1915,39 @@ function cloudConflictPanel(){
  (m.issues.length?'<p><strong>Samenvoegen niet mogelijk:</strong> '+esc(m.issues.join(' '))+'</p>':'')+
  '<div class="vertical">'+btn('Originele versies downloaden (.zip)','cloud-export-review','subtle')+(m.complete?btn('Samenvoegen en synchroniseren','cloud-resolve','button'):'<p>Kies eerst de overlappende wijzigingen. Bij ongeldige koppelingen wordt niets vervangen.</p>')+btn('Annuleren','cloud-review-cancel','subtle')+'</div></section>';
 }
+function reconnectSummary(local,remote){
+ const counts=t=>[t.records.filter(r=>r.kind==='item'&&!r.retired).length+' Items',t.records.filter(r=>r.kind==='task'&&!r.retired).length+' taken',t.activities.length+' activiteiten',t.docs.length+' documenten'].join(' · ');
+ const map=new Map(remote.trips.map(t=>[t.id,t])),rows=[];
+ for(const t of local.trips){const r=map.get(t.id);map.delete(t.id);rows.push({name:t.name,local:counts(t),remote:r?counts(r):'Niet aanwezig',different:!r||ReisCloud.canonical(t)!==ReisCloud.canonical(r)})}
+ for(const r of map.values())rows.push({name:r.name,local:'Niet aanwezig',remote:counts(r),different:true});
+ return {rows,centralLocal:local.central.length,centralRemote:remote.central.length,centralDifferent:ReisCloud.canonical(local.central)!==ReisCloud.canonical(remote.central)};
+}
+function reconnectPanel(){
+ if(!cloudPending)return '';
+ const p=cloudPending,s=p.summary;
+ const detail='<details class="sync-details"><summary>Reizen en bibliotheek vergelijken</summary>'+s.rows.map(r=>'<div class="reconnect-trip"><strong>'+esc(r.name)+'</strong><p>Dit apparaat: '+esc(r.local)+'</p><p>Cloud: '+esc(r.remote)+'</p><small>'+(r.different?'Inhoud verschilt':'Identieke inhoud')+'</small></div>').join('')+'<p>Bibliotheek: '+s.centralLocal+' lokaal · '+s.centralRemote+' cloud · '+(s.centralDifferent?'verschilt':'identiek')+'</p><small>Gelijke aantallen betekenen niet automatisch gelijke inhoud.</small></details>';
+ return '<section class="warning-box reconnect-review"><h3>'+(p.same?'Dezelfde gegevens':'Lokale en cloudversie verschillen')+'</h3>'+(p.same?'<p>Beide versies zijn inhoudelijk identiek. Koppel zonder gegevens te vervangen.</p>': '<p>Geen bevestigde gemeenschappelijke basis. Dit apparaat naar de cloud sturen maakt de lokale versie de nieuwste cloudversie; cloud overnemen vervangt dit apparaat. Geen automatische samenvoeging. Beide versies worden eerst versleuteld bewaard.</p>')+detail+'<div class="vertical">'+(p.same?btn('Werkruimte koppelen','cloud-confirm','button'):btn('Dit apparaat behouden en naar cloud','cloud-keep-local','button')+btn('Cloudversie overnemen','cloud-confirm','danger')+btn('Download beide versies (.zip)','cloud-export-reconnect','subtle'))+btn('Annuleren','cloud-cancel','subtle')+'</div></section>';
+}
 function syncModal(){
  const acc=ReisCloud.account(),link=state.cloudLink,selected=link?.sheet||cloudSelected,x=syncStatus();
  let review='';try{review=cloudConflictPanel()}catch(e){review='<div class="warning-box"><p>Voorstel niet geldig: '+esc(e.message)+'</p>'+btn('Originele versies downloaden (.zip)','cloud-export-review','subtle')+btn('Andere keuzes opnieuw bekijken','cloud-review-cancel','subtle')+'</div>'}
  const dated=link&&Number.isFinite(Date.parse(link.checked))?new Date(link.checked).toLocaleString('nl-NL'):'Niet vastgesteld';
  const connectLabel=()=>cloudGISReady?(link?'Verbinden en synchroniseren':'Verbinden met Google'):'Google voorbereiden';
  const connect=state.offline?'':btn(connectLabel(),'cloud-connect','button');
- const primary=link?(state.offline?'<p>Geen internet. Wijzigingen blijven op dit apparaat.</p>':acc?(cloudConflict?btn('Conflicten bekijken en oplossen','cloud-review','button')+btn('Opnieuw controleren','cloud-sync','subtle'):btn('Nu synchroniseren','cloud-sync','button')):connect):(acc?(state.offline?'':btn('Versleutelde werkruimten zoeken','cloud-list','button')+btn('Nieuwe versleutelde werkruimte maken en uploaden','cloud-create','subtle')):connect);
+ const primary=cloudPending?'':link?(state.offline?'<p>Geen internet. Wijzigingen blijven op dit apparaat.</p>':acc?(cloudConflict?btn('Conflicten bekijken en oplossen','cloud-review','button')+btn('Opnieuw controleren','cloud-sync','subtle'):btn('Nu synchroniseren','cloud-sync','button')):connect):(acc?(state.offline?'':btn('Bestaande werkruimte zoeken','cloud-list','button')+(!cloudSelected?'<details class="sync-details"><summary>Nieuwe werkruimte</summary>'+btn('Nieuwe werkruimte maken','cloud-create','subtle')+'</details>':'')):connect);
  openModal('Opslag en synchronisatie','<div class="manual-sync-card status-'+esc(x.code)+'"><strong>'+esc(x.label)+'</strong><p>'+esc(x.message||storageMessage)+'</p>'+(link?'<small>Laatste bevestigde cloudcontrole: '+esc(dated)+'</small>':'')+'<div class="vertical">'+primary+'</div></div>'+
  (!acc&&!state.offline?'<details class="sync-details" '+(!cloudClient?'open':'')+'><summary>Google-instellingen</summary>'+modalField('cloud-client','OAuth-webclient-ID',cloudClient,'text','autocomplete="off"')+'</details>':'')+
- (acc?'<div class="sync-account"><span>Verbonden: '+esc(acc.email||'Google-account')+'</span>'+btn('Verbinding sluiten','cloud-disconnect','subtle')+'</div>':'')+
- (!link&&cloudList.length?cloudList.map(y=>'<div class="list-row"><strong class="grow">'+esc(String(y.name||'').replace(/^Reismanager TEST /,'Reismanager '))+'</strong>'+btn('Kiezen','cloud-select','subtle','data-id="'+esc(y.id)+'"')+'</div>').join(''):'')+
- (!link&&selected&&!state.offline&&acc?'<p>Gekozen werkruimte.</p>'+btn('Cloudgegevens bekijken','cloud-sync','button'):'')+
- (cloudPending?'<div class="warning-box"><strong>Cloudgegevens overnemen?</strong><p>'+esc(cloudPending.names)+' · '+cloudPending.trips+' reis/reizen. Dit vervangt alle lokale gegevens. Maak eerst een back-up.</p>'+btn('Lokale gegevens vervangen','cloud-confirm','danger')+btn('Niet overnemen','cloud-cancel','subtle')+'</div>':'')+review+
+ reconnectPanel()+(acc?'<div class="sync-account"><span>Verbonden: '+esc(acc.email||'Google-account')+'</span>'+btn('Verbinding sluiten','cloud-disconnect','subtle')+'</div>':'')+
+ (!link&&cloudList.length&&!cloudPending?cloudList.map(y=>'<div class="list-row"><strong class="grow">'+esc(String(y.name||'').replace(/^Reismanager TEST /,'Reismanager '))+'</strong>'+btn(y.id===cloudSelected?'Gekozen':'Kiezen','cloud-select',y.id===cloudSelected?'button':'subtle','data-id="'+esc(y.id)+'"')+'</div>').join(''):'')+
+ (!link&&selected&&!cloudPending&&!state.offline&&acc?btn('Versies vergelijken','cloud-sync','button'):'')+
+ review+
  (cloudMessage?'<p role="status">'+esc(cloudMessage)+'</p>':'')+
  '<p class="small">Versie '+esc(DEV_VERSION)+'</p><p class="small">Je bepaalt zelf wanneer er gesynchroniseerd wordt. Wijzigingen op een ander apparaat zijn pas bekend na een geslaagde cloudcontrole.</p><details class="sync-details"><summary>Opslagdetails en herstelkopieën</summary><p>'+esc(storageMessage)+'</p><p>Netwerk: '+(state.offline?'offline':'beschikbaar')+'</p><p>Offline-appcache: '+(offlineReady?'serviceworker actief':'nog niet bevestigd')+'</p><p class="small">De kluis: lokale opslag, cloudinhoud en volledige back-ups worden versleuteld. Oude opslag en eerdere exports blijven bestaan. Afdrukken en losse document- of ZIP-export zijn leesbaar buiten de kluis.</p><div class="vertical">'+btn('Lokale back-up downloaden','export-backup','subtle')+btn('Opgeslagen conflictkopieën','cloud-recovery-list','subtle')+'</div></details><div class="dialog-actions">'+btn('Kluis vergrendelen','vault-lock','subtle')+(rmIdleMinutes?'<p class="small">Tijdelijke sessie · '+rmIdleMinutes+' minuten inactiviteit</p>':'')+btn('Gereed','close')+'</div>');
  if(!acc&&!cloudGISReady&&!state.offline)ReisCloud.loadGIS().then(()=>{cloudGISReady=true;const b=$('[data-action="cloud-connect"]');if(b)b.textContent=state.cloudLink?'Verbinden en synchroniseren':'Verbinden met Google'}).catch(()=>{});
+}
+async function reconnectRecord(c,id){
+ const [local,remote]=await Promise.all([ReisArchive.backup(c.local),ReisArchive.backup(c.remote)]);
+ return {id,type:'reconnect',created:new Date().toISOString(),sheet:c.sheet,baseRow:null,head:c.head,local,remote,base:null};
 }
 function assertCloudAccount(){const acc=ReisCloud.account();if(!acc)throw Error('Verbind eerst met Google.');if(state.cloudLink&&state.cloudLink.account!==acc.id)throw Error('Ander Google-account dan de gekoppelde werkruimte. Geen gegevens gewijzigd.');return acc}
 function cloudReady(){if(state.offline)throw Error('Geen internetverbinding.');if(state.trips.some(t=>t.excludedOld?.length))throw Error('Oude uitgesloten gegevens aanwezig. Wis ze bewust in Bibliotheek voordat je synchroniseert.');if(!db||!ready||storageBlocked||localError||restoring||infoBusy)throw Error('Lokale opslag of bijlagen zijn nog niet gereed.');if(state.trips.some(t=>[t.sosLookups||{},t.adviceLookups||{}].some(d=>Object.values(d).some(x=>x.status==='loading'))))throw Error('Wacht tot de landeninformatie is opgehaald.')}
@@ -1939,13 +1956,15 @@ async function recoveryRecord(c,id){
  return {id,created:new Date().toISOString(),sheet:c.sheet,baseRow:c.baseRow,head:c.head,local,remote,base};
 }
 async function verifyRecovery(r,c=null){
- const [l,h,b]=await Promise.all([ReisArchive.validateBackup(JSON.stringify(r.local)),ReisArchive.validateBackup(JSON.stringify(r.remote)),ReisArchive.validateBackup(JSON.stringify(r.base))]);
- if(c&&(r.sheet!==c.sheet||r.head!==c.head||r.baseRow!==c.baseRow||await ReisCloud.hash(l)!==c.localHash||await ReisCloud.hash(h)!==await ReisCloud.hash(c.remote)||await ReisCloud.hash(b)!==await ReisCloud.hash(c.base)))throw Error('Conflictkopie wijkt af.');
+ const [l,h]=await Promise.all([ReisArchive.validateBackup(JSON.stringify(r.local)),ReisArchive.validateBackup(JSON.stringify(r.remote))]);
+ const reconnect=r.type==='reconnect'&&r.base===null;
+ const b=reconnect?null:await ReisArchive.validateBackup(JSON.stringify(r.base));
+ if(c&&(r.sheet!==c.sheet||r.head!==c.head||r.baseRow!==c.baseRow||await ReisCloud.hash(l)!==c.localHash||await ReisCloud.hash(h)!==await ReisCloud.hash(c.remote)||(!reconnect&&await ReisCloud.hash(b)!==await ReisCloud.hash(c.base))||(reconnect&&c.base!==null)))throw Error('Conflictkopie wijkt af.');
  return r;
 }
 async function downloadRecovery(r){
  const enc=new TextEncoder(),entries=[];
- for(const [name,value] of [['Dit-apparaat.rmkluis.json',r.local],['Google-cloud.rmkluis.json',r.remote],['Gemeenschappelijke-basis.rmkluis.json',r.base]]){
+ for(const [name,value] of [['Dit-apparaat.rmkluis.json',r.local],['Google-cloud.rmkluis.json',r.remote],...(r.base?[['Gemeenschappelijke-basis.rmkluis.json',r.base]]:[])]){
    const original=await ReisArchive.validateBackup(JSON.stringify(value));
    const b=await db.backup(original,revision);
    entries.push([name,enc.encode(JSON.stringify(b))]);
@@ -1958,9 +1977,17 @@ async function cloudRun(action,id,choice){
  if(action==='cloud-review-cancel'){cloudReview=null;cloudChoices=Object.create(null);syncModal();return}
  if(action==='cloud-cancel'){cloudPending=null;cloudMessage='Lokale gegevens behouden.';syncModal();return}
  if(action==='cloud-disconnect'){ReisCloud.disconnect();cloudList=[];cloudPending=null;cloudSelected='';cloudReview=null;cloudChoices=Object.create(null);cloudMessage='Google-verbinding gesloten.';syncModal();return}
- if(action==='cloud-select'){if(state.cloudLink||!cloudList.some(x=>x.id===id))return;cloudSelected=id;cloudPending=null;cloudMessage='Werkruimte gekozen. Bekijk de cloudgegevens.';syncModal();return}
+ if(action==='cloud-select'){if(state.cloudLink||!cloudList.some(x=>x.id===id))return;cloudSelected=id;cloudPending=null;cloudMessage='Werkruimte gekozen. Vergelijk de gegevens.';return cloudRun('cloud-sync')}
  if(action==='cloud-recovery-list'){
-   try{cloudRecoveryKeys=await ReisSecure.recoveryKeys(db);openModal('Lokale conflictkopieën','<p>Originele versies vóór samenvoegen. Iedere ZIP bevat drie versleutelde herstelbestanden met bijlagen; pak uit en kies één .rmkluis.json-bestand om te herstellen. Bewaar zo nodig buiten de browser.</p>'+cloudRecoveryKeys.map((key,i)=>btn('Download conflictkopie '+(i+1),'cloud-recovery-download','subtle','data-id="'+esc(key)+'"')).join(' ')+(cloudRecoveryKeys.length?'':'<p>Geen opgeslagen conflictkopieën.</p>')+'<div class="dialog-actions">'+btn('Terug','sync','subtle')+'</div>')}catch(e){toast(e.message)}return;
+   try{cloudRecoveryKeys=await ReisSecure.recoveryKeys(db);openModal('Lokale conflictkopieën','<p>Originele versies vóór samenvoegen of opnieuw koppelen. Iedere ZIP bevat twee of drie versleutelde herstelbestanden met bijlagen; pak uit en kies één .rmkluis.json-bestand om te herstellen. Bewaar zo nodig buiten de browser.</p>'+cloudRecoveryKeys.map((key,i)=>btn('Download conflictkopie '+(i+1),'cloud-recovery-download','subtle','data-id="'+esc(key)+'"')).join(' ')+(cloudRecoveryKeys.length?'':'<p>Geen opgeslagen conflictkopieën.</p>')+'<div class="dialog-actions">'+btn('Terug','sync','subtle')+'</div>')}catch(e){toast(e.message)}return;
+ }
+ if(action==='cloud-export-reconnect'){
+   try{
+     const p=cloudPending;
+     if(!p||state.cloudLink||p.sheet!==cloudSelected||p.account!==assertCloudAccount().id||p.local!==ReisCloud.fingerprint(state))throw Error('Vergelijk de versies opnieuw.');
+     const c={sheet:p.sheet,head:p.rev,baseRow:null,base:null,local:clone(state),remote:p.remote,localHash:await ReisCloud.hash(state)};
+     const r=await reconnectRecord(c,'preview');await verifyRecovery(r,c);await downloadRecovery(r);toast('Beide versleutelde versies aangeboden aan browser');
+   }catch(e){toast('Download niet uitgevoerd: '+e.message)}return;
  }
  if(action==='cloud-recovery-download'||action==='cloud-export-review'){
    try{if(action==='cloud-export-review'&&!cloudReview)throw Error('Geen conflict bekeken.');const r=action==='cloud-export-review'?await recoveryRecord(cloudReview,'preview'):await ReisSecure.getRecovery(db,id);await verifyRecovery(r);await downloadRecovery(r);toast('Conflictkopie aangeboden aan browser')}catch(e){toast('Download niet uitgevoerd: '+e.message)}return;
@@ -1983,7 +2010,8 @@ async function cloudRun(action,id,choice){
   if(action==='cloud-create'){cloudSelected=await ReisCloud.create()}
   const sheet=state.cloudLink?.sheet||cloudSelected;
   if(!sheet)throw Error('Kies eerst een werkruimte.');
-  if(action==='cloud-confirm'&&(!cloudPending||cloudPending.sheet!==sheet||cloudPending.account!==acc.id||cloudPending.local!==before))throw Error('Lokale gegevens of account gewijzigd. Bekijk de cloudgegevens opnieuw.');
+  const reconnectChoice=action==='cloud-confirm'||action==='cloud-keep-local';
+  if(reconnectChoice&&(state.cloudLink||!cloudPending||cloudPending.sheet!==sheet||cloudPending.account!==acc.id||cloudPending.local!==before))throw Error('Lokale gegevens of account gewijzigd. Vergelijk de versies opnieuw.');
   if(action==='cloud-review'){
     if(!state.cloudLink)throw Error('Geen bestaande werkruimte gekoppeld.');
     const review=await ReisCloud.conflict(ReisCloud.api,sheet,state.cloudLink,snap);
@@ -2000,23 +2028,51 @@ async function cloudRun(action,id,choice){
     result=await ReisCloud.resolve(ReisCloud.api,sheet,state.cloudLink,snap,cloudReview,cloudChoices);
   }else result=await ReisCloud.sync(ReisCloud.api,sheet,state.cloudLink,snap,action==='cloud-create');
   if(before!==ReisCloud.fingerprint(state)||revision!==savedRevision||localError||storageBlocked)throw Error('Lokale gegevens intussen gewijzigd. Synchronisatie lokaal niet bevestigd.');
-  if(result.mode==='first-pull'&&action!=='cloud-confirm'){
-    cloudPending={sheet,account:acc.id,local:before,rev:result.row[1],trips:result.state.trips.length,names:result.state.trips.map(t=>t.name).join(', ')};
-    cloudMessage='Cloudgegevens gecontroleerd. Bevestig alleen als je de lokale gegevens wilt vervangen.';return
+  if(result.mode==='first-pull'&&!reconnectChoice){
+    cloudPending={sheet,account:acc.id,local:before,rev:result.row[1],hash:result.row[3],same:await ReisCloud.hash(snap)===result.row[3],remote:result.state,summary:reconnectSummary(snap,result.state)};
+    cloudMessage='Versies gecontroleerd. Nog niets vervangen.';return
   }
-  if(action==='cloud-confirm'&&result.row[1]!==cloudPending.rev)throw Error('Cloudgegevens intussen gewijzigd. Bekijk opnieuw.');
+  if(reconnectChoice){
+    const p=cloudPending;
+    if(result.mode!=='first-pull'||result.row[1]!==p.rev||result.row[3]!==p.hash)throw Error('Cloud intussen gewijzigd. Vergelijk opnieuw.');
+    const localHash=await ReisCloud.hash(snap);
+    if(localHash===result.row[3])result={...result,mode:'relinked',state:snap};
+    else{
+      // Save both authentic originals with no fictitious common base.
+      const c={sheet,head:result.row[1],baseRow:null,base:null,local:snap,remote:result.state,localHash};
+      const r=await reconnectRecord(c,'recovery:'+uid());
+      await ReisSecure.saveRecovery(db,r,savedRevision);
+      await verifyRecovery(await ReisSecure.getRecovery(db,r.id),c);
+      if(before!==ReisCloud.fingerprint(state)||revision!==savedRevision||localError||storageBlocked)throw Error('Lokale gegevens gewijzigd na herstelkopie.');
+      if((await ReisSecure.load(db)).revision!==savedRevision)throw Error('Lokale gegevens op een ander venster gewijzigd. Herlaad eerst.');
+      if(action==='cloud-keep-local')result=await ReisCloud.reconnectKeepLocal(ReisCloud.api,sheet,snap,p.rev,p.hash);
+      else{
+        // Recheck after recovery storage; never adopt a cloud revision not reviewed.
+        result=await ReisCloud.sync(ReisCloud.api,sheet,null,snap);
+        if(result.mode!=='first-pull'||result.row[1]!==p.rev||result.row[3]!==p.hash)throw Error('Cloud intussen gewijzigd. Vergelijk opnieuw.');
+      }
+    }
+    if(before!==ReisCloud.fingerprint(state)||revision!==savedRevision||localError||storageBlocked)throw Error('Lokale gegevens intussen gewijzigd. Synchronisatie lokaal niet bevestigd.');
+  }
   await commitCloudResult(result,acc,sheet,savedRevision);
-  cloudMessage=result.mode==='resolved'?'Conflict opgelost. Samengevoegde gegevens gecontroleerd; oorspronkelijke versies lokaal bewaard.':'Synchronisatie geslaagd. Cloudrevisie, gegevens en bijlagen gecontroleerd.';success=true;
+  cloudMessage=cloudMatch===false?'Cloudversie gecontroleerd. Lokale versieaanpassing bewaard; synchroniseer opnieuw om die naar de cloud te sturen.':result.mode==='resolved'?'Conflict opgelost. Samengevoegde gegevens gecontroleerd; oorspronkelijke versies lokaal bewaard.':result.mode==='relinked'?'Werkruimte gekoppeld. Identieke gegevens behouden.':result.mode==='reconnect-push'?'Werkruimte gekoppeld. Dit apparaat is nu de bevestigde cloudversie; beide oorspronkelijke versies zijn bewaard.':'Synchronisatie geslaagd. Cloudrevisie, gegevens en bijlagen gecontroleerd.';success=true;
  }catch(e){cloudVerified='';cloudPending=null;cloudConflict=cloudConflict||/conflict/i.test(e.message);if(action==='cloud-review'&&e.message==='Geen afwijkende wijzigingen meer. Synchroniseer normaal.')cloudConflict=false;cloudMessage='Niet bevestigd: '+e.message;if(action==='cloud-create')cloudSelected='';if(action==='cloud-resolve'||action==='cloud-review'){cloudReview=null;cloudChoices=Object.create(null);}}
  finally{restoring=false;cloudBusy=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;if(success)render();updateStatus();syncModal()}
 }
 async function commitCloudResult(result,acc,sheet,savedRevision){
- const candidate=['pull','first-pull','resolved'].includes(result.mode)?prepareState(result.state):clone(state);
- if(await ReisCloud.hash(candidate)!==result.row[3])throw Error('Gegevensversie niet compatibel; niets lokaal vervangen.');
+ const adopt=['pull','first-pull','resolved'].includes(result.mode);
+ const original=adopt?clone(result.state):clone(state);
+ if(await ReisCloud.hash(original)!==result.row[3])throw Error('Cloudgegevens wijken af; niets lokaal vervangen.');
+ const candidate=adopt?prepareState(clone(original)):original;
+ const matches=await ReisCloud.hash(candidate)===result.row[3];
+ // Verified raw content may be upgraded by this app version. Keep the verified
+ // raw cloud revision as the base; require a separate explicit sync to publish
+ // the normalized local content rather than rejecting every older cloud copy.
+ if(!matches&&!adopt)throw Error('Gegevensversie niet compatibel; niets lokaal vervangen.');
  candidate.active=candidate.trips.some(t=>t.id===state.active)?state.active:candidate.trips[0].id;candidate.page=page;candidate.offline=state.offline;
  candidate.cloudLink={format:ReisCloud.FORMAT,account:acc.id,sheet,base:result.row[1],hash:result.row[3],checked:new Date().toISOString()};
- restoring=true;revision=await ReisSecure.write(db,candidate,savedRevision);state=candidate;ready=true;cloudVerified=true;cloudMatch=true;cloudConflict=false;cloudPending=null;cloudSelected='';cloudList=[];cloudReview=null;cloudChoices=Object.create(null);
- storageMessage='Lokaal en cloud bevestigd om '+new Date().toLocaleString('nl-NL');
+ restoring=true;revision=await ReisSecure.write(db,candidate,savedRevision);state=candidate;ready=true;cloudVerified=true;cloudMatch=matches;cloudConflict=false;cloudPending=null;cloudSelected='';cloudList=[];cloudReview=null;cloudChoices=Object.create(null);
+ storageMessage=matches?'Lokaal en cloud bevestigd om '+new Date().toLocaleString('nl-NL'):'Cloudrevisie gecontroleerd; lokale versieaanpassing bewaard, sync nodig.';
 }
 async function exportBackup(){
  try{const b=await db.backup(clone(state),revision);ReisArchive.download(new Blob([JSON.stringify(b)],{type:'application/json'}),'Reismanager-backup.rmkluis.json');toast('Versleutelde back-up aangeboden aan browser; bewaar ook de wachtzin veilig.')}catch(e){toast('Back-up mislukt: '+e.message)}
@@ -2032,7 +2088,7 @@ async function previewRestore(file){
 async function commitRestore(){
  if(!restoreCandidate||!db||storageBlocked||restoring){toast('Herstel niet mogelijk; controleer lokale opslagstatus');return}
  restoring=true;document.querySelector('.shell').inert=true;$('#mobile-nav').inert=true;$('#overlay').inert=true;const c=restoreCandidate;restoreCandidate=null;
- try{await saveQueue;if(storageBlocked)throw Error('Opslag niet beschikbaar');revision=await ReisSecure.write(db,c,revision);state=c;ReisCloud.disconnect();cloudMatch=null;cloudConflict=false;cloudReview=null;cloudChoices=Object.create(null);cloudSelected='';cloudPending=null;cloudVerified='';cloudList=[];ready=true;localError=false;storageMessage='Back-up lokaal hersteld';page='overview';state.page=page;closeModal();render();toast('Back-up hersteld')}catch(e){storageMessage='Herstel niet uitgevoerd: '+e.message;toast(storageMessage)}finally{restoring=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;updateStatus()}
+ try{await saveQueue;if(storageBlocked)throw Error('Opslag niet beschikbaar');revision=await ReisSecure.write(db,c,revision);state=c;ReisCloud.disconnect();cloudMatch=null;cloudConflict=false;cloudReview=null;cloudChoices=Object.create(null);cloudSelected='';cloudPending=null;cloudVerified='';cloudList=[];ready=true;localError=false;storageMessage='Back-up lokaal hersteld. Koppel de bestaande cloudwerkruimte opnieuw.';page='overview';state.page=page;closeModal();render();toast('Back-up hersteld')}catch(e){storageMessage='Herstel niet uitgevoerd: '+e.message;toast(storageMessage)}finally{restoring=false;document.querySelector('.shell').inert=false;$('#mobile-nav').inert=false;$('#overlay').inert=false;updateStatus()}
 }
 function newModal(){openModal('Nieuwe reis',modalForm(modalField('name','Naam van de reis','','text','required maxlength="100"')+modalField('dest','Bestemming','','text','maxlength="100"')+modalField('start','Vertrekdatum','','date')+modalField('end','Terugdatum','','date'),'Reis aanmaken'),fd=>{const v=Object.fromEntries(fd);if(v.start&&v.end&&v.end<v.start){toast('Terugdatum mag niet vóór vertrek liggen');return}const t=upgrade(createTrip(v.name,v.dest));t.start=v.start;t.end=v.end;state.trips.push(t);state.active=t.id;change();closeModal();showPage('context');toast('Reis aangemaakt; ga naar Planning')})}
 function bagModal(){const t=trip();openModal('Bagage en pouches beheren','<h3>Bagage</h3>'+t.bags.map(n=>'<div class="list-row"><strong class="grow">'+esc(n)+'</strong>'+btn('Hernoem','edit-container','subtle','data-kind="bag" data-name="'+esc(n)+'"')+btn('Verwijder','delete-container','danger','data-kind="bag" data-name="'+esc(n)+'"')+'</div>').join('')+btn('+ Bagage','add-container','subtle','data-kind="bag"')+'<h3 class="section-gap">Pouches</h3>'+t.pouchNames.map(n=>'<div class="list-row"><div class="grow"><strong>'+esc(n)+'</strong><small style="display:block">'+esc(t.pouchBags[n]||'Geen vaste bagage')+'</small></div>'+btn('Bewerk','edit-container','subtle','data-kind="pouch" data-name="'+esc(n)+'"')+btn('Verwijder','delete-container','danger','data-kind="pouch" data-name="'+esc(n)+'"')+'</div>').join('')+btn('+ Pouch','add-container','subtle','data-kind="pouch"')+'<p class="small section-gap">Verwijderen laat Items, afvinkstatus en aantallen intact. Je kiest een andere bestemming of Niet toegewezen.</p><div class="dialog-actions">'+btn('Gereed','close')+'</div>')}

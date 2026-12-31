@@ -2058,3 +2058,11 @@ input[type="date"]::-webkit-date-and-time-value,input[type="datetime-local"]::-w
 [data-page=dossier] .toolbar{display:flex;flex-wrap:wrap;gap:6px}
 [data-page=dossier] .toolbar button{min-width:0;flex:0 1 auto;min-height:44px;white-space:nowrap;padding:6px 10px}
 .rm217-note button{font-size:.96rem;min-height:44px}
+
+/* 0.2.18 — compact, safe recovery */
+.reconnect-review .vertical{display:grid;gap:8px}
+.reconnect-review .vertical>button{width:100%;white-space:normal;overflow-wrap:anywhere}
+.reconnect-trip{padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.reconnect-trip p{margin:3px 0}
+.sync-account{display:grid;grid-template-columns:minmax(0,1fr) auto}
+@media(max-width:520px){.sync-account{grid-template-columns:minmax(0,1fr)}.sync-account button{justify-self:start}.manual-sync-card .vertical .sync-details{margin:0}.reconnect-review{min-width:0}.reconnect-review h3{overflow-wrap:anywhere}}

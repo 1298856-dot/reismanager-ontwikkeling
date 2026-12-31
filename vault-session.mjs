@@ -58,7 +58,7 @@ export function createVaultSession(repo,validate){
    async readBackup(b){return readBackupWith(requireOpen(),b)},
    async saveRecovery(record,expected){
      const v=requireOpen();
-     if(!record?.id||!record.local||!record.remote||!record.base)throw Error('Ongeldige conflictkopie');
+     if(!record?.id||!record.local||!record.remote||(!record.base&&!(record.type==='reconnect'&&record.base===null)))throw Error('Ongeldige conflictkopie');
      const b=await encodeSnapshot(v,'conflict-bundle',expected,record);
      if(JSON.stringify(await decodeSnapshot(v,'conflict-bundle',expected,b))!==JSON.stringify(record))throw Error('Conflictkopie niet bevestigd');
      await repo.saveRecovery(record.id,b,expected);

@@ -1,7 +1,7 @@
 "use strict";
-const CACHE='reismanager-kluis-test-shell-0.2.18';
+const CACHE='reismanager-kluis-test-shell-0.2.19-release';
 const ROOT=new URL('./',self.location.href);
-const urls=['./','./index.html','./style.css?v=v0217','./storage.js?v=v0217','./archive.js?v=v0217','./cloud-encrypted.js?v=v0217','./vault-bridge.js?v=v0217','./vault-session.mjs','./vault-v2.mjs','./sealed-workspace.mjs','./app.js?v=v0217','./bz-public.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
+const urls=['./','./index.html','./style.css?v=v0219-release','./storage.js?v=v0219-release','./archive.js?v=v0219-release','./cloud-encrypted.js?v=v0219-release','./vault-bridge.js?v=v0219-release','./vault-session.mjs','./vault-v2.mjs','./sealed-workspace.mjs','./app.js?v=v0219-release','./bz-public.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(urls))));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('reismanager-kluis-test-shell-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{

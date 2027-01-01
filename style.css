@@ -2500,3 +2500,55 @@ html[data-theme=dark] .rm219-menu-list .rm219-menu-keep{color:#9df3b6}html[data-
 @media print{
  .rf-review-grouphead>.ui-icon,.rm219e-commitbar,.rm219e-zoom,.rm219r-eventarrow{display:none!important}
 }
+
+/* 0.2.20: keep search controls compact; no redundant sync banner. */
+#sync .rm220-sync-icon{display:grid;place-items:center;flex:none;width:44px;height:44px;min-width:44px;max-width:44px;padding:0;border:1px solid #64748b;border-radius:10px;background:#475569;color:#fff;line-height:1}
+#sync .rm220-sync-symbol{font-size:28px;font-weight:800;line-height:1;color:#fff}
+#sync .rm220-sync-icon.status-synced{background:#116832;border-color:#116832}
+#sync .rm220-sync-icon.status-dirty,#sync .rm220-sync-icon.status-connect,#sync .rm220-sync-icon.status-check{background:#885000;border-color:#885000}
+#sync .rm220-sync-icon.status-error,#sync .rm220-sync-icon.status-conflict{background:#a61b29;border-color:#a61b29}
+#sync .rm220-sync-icon.status-saving,#sync .rm220-sync-icon.status-busy{background:#234d92;border-color:#234d92}
+.rm217-interest.walking,.rm216-icon.walking{background:#09616a}
+.rm217-interest.cycling,.rm216-icon.cycling{background:#38499a}
+.rm220-verified,.rm220-unverified{display:grid;place-items:center;width:32px;height:32px;flex:0 0 32px;color:#fff;border-radius:7px;font-size:23px;line-height:1;background:#116832}
+.rm220-unverified{background:#475569}
+#content .rm220-searchbody{display:grid;gap:6px;padding:8px}
+.rm220-location,.rm220-distance-date,.rm220-filter-actions,.rm220-dog{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:end;min-width:0}
+.rm220-distance-date{grid-template-columns:minmax(56px,.4fr) minmax(0,1fr) 44px}
+#content .rm220-searchbody label{display:grid;gap:2px;min-width:0;font-size:17px;line-height:1.2}
+#content .rm220-searchbody input:not([type=checkbox]){display:block;box-sizing:border-box;min-width:0;width:100%;max-width:100%;min-height:44px;height:44px;line-height:1.2;padding:5px 7px;border-radius:7px;font-size:18px}
+#content .rm220-searchbody input[type=date]{-webkit-appearance:none;appearance:none}
+#content .rm220-searchbody input[type=date]::-webkit-date-and-time-value{min-width:0;text-align:left}
+#content .rm220-searchbody button{min-width:0;min-height:44px;font-size:17px;line-height:1.15;padding:6px 8px;overflow-wrap:normal}
+#content .rm220-clear-date{display:grid;place-items:center;font-size:25px!important;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px}
+#content .rm220-filter-actions{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+#content .rm220-dog{align-items:center}
+#content .rm220-dog label{display:flex;align-items:center;gap:6px;min-height:44px;margin:0;line-height:1.15;font-weight:650}
+#content .rm220-dog input{flex:0 0 22px;width:22px;height:22px;margin:0;accent-color:#0b6068}
+#content .rm220-search-submit{width:100%;font-size:18px}
+#modal-body .rm220-interest-form,#modal-body .rm220-pref-form,#modal-body .rm220-json-form{display:grid;min-width:0;gap:7px;margin:0}
+#modal-body .rm220-interest-top{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:15px;line-height:1.2}
+#modal-body .rm220-interest-top button{min-height:44px;flex:none}
+#modal-body .rm220-interest-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#modal-body .rm220-interest{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);align-items:center;gap:6px;min-width:0;min-height:48px;padding:5px 6px;border:2px solid var(--line);border-radius:8px;color:var(--ink);background:var(--paper);font-size:17px;line-height:1.13;font-weight:700;cursor:pointer;overflow-wrap:normal}
+#modal-body .rm220-interest input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0;cursor:pointer;z-index:1}
+#modal-body .rm220-interest:focus-within{outline:3px solid var(--focus);outline-offset:1px}
+#modal-body .rm220-interest:has(input:checked){background:#154f59;color:#fff;border-color:#154f59}
+.rm220-interest-icon{display:grid;place-items:center;position:relative;width:30px;height:30px;color:#fff;border-radius:6px}
+.rm220-interest-icon svg{width:23px;height:23px;stroke-width:2.5}
+.rm220-interest:has(input:checked) .rm220-interest-icon::after{content:"✓";display:grid;place-items:center;position:absolute;right:-3px;bottom:-3px;width:20px;height:20px;border-radius:5px;background:#116832;border:1px solid #fff;color:#fff;font-size:17px;line-height:1}
+#modal-body .rm220-json-form label,#modal-body .rm220-pref-form label{min-width:0;font-size:18px;line-height:1.2}
+#modal-body .rm220-json-form textarea,#modal-body .rm220-json-form input,#modal-body .rm220-pref-form select{display:block;min-width:0;max-width:100%;width:100%;font-size:18px;box-sizing:border-box}
+#modal-body .rm220-json-form textarea{min-height:82px;padding:7px;resize:vertical}
+#modal-body .rm220-prompt-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:stretch}
+#modal-body .rm220-prompt-actions>*{display:flex;align-items:center;justify-content:center;min-width:0;min-height:44px;font-size:17px;text-align:center;line-height:1.15}
+#modal-body .rm220-json-form summary{min-height:44px;display:flex;align-items:center;font-weight:650}
+#modal-body .rm220-json-form summary::before{content:"›";margin-right:6px}
+#modal-body .rm220-json-form details[open]>summary::before{content:"⌄"}
+#modal-body .rm220-pref-form .rm217-check{display:flex;gap:8px;align-items:center;min-height:44px;margin:0}
+#modal-body .rm220-pref-form select{min-height:44px}
+@media(max-width:360px){
+ #modal-body .rm220-interest{font-size:16px;grid-template-columns:27px minmax(0,1fr);gap:4px;padding:4px}
+ .rm220-interest-icon{width:27px;height:27px}
+ #content .rm220-searchbody button{font-size:16px}
+}

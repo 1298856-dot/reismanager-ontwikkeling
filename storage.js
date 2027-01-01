@@ -22,7 +22,7 @@ const ReisStorage = (() => {
     safe(s);
     if(s.central.some(x=>!x||typeof x.id!=='string'||!x.data||typeof x.data!=='object'))throw Error('Ongeldig bibliotheekitem');
     const legacyDiscoveryGroups=['heritage','culture','nature','scenery','activity','event','food'];
-    const discoveryGroups=[...legacyDiscoveryGroups,'garden','walk','town','shop'];
+    const discoveryGroups=[...legacyDiscoveryGroups,'garden','walk','town','shop','walking','cycling'];
     const bounded=(x,n)=>typeof x==='string'&&x.length<=n;
     const validWeb=x=>{if(!x)return x==='';try{const u=new URL(x);return bounded(x,2000)&&['https:','http:'].includes(u.protocol)&&!u.username&&!u.password}catch{return false}};
     const dateOrEmpty=x=>x===''||typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!isNaN(new Date(x+'T00:00:00Z').getTime())&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
@@ -36,8 +36,10 @@ const ReisStorage = (() => {
       if(d.photo!==undefined&&d.photo!==null&&!validPhoto(d.photo))throw Error('Ongeldige fotobron');
       if(d.durationMinutes!==undefined&&d.durationMinutes!==null&&(!Number.isInteger(d.durationMinutes)||d.durationMinutes<1||d.durationMinutes>1440))throw Error('Ongeldige bezoekduur');
       if(d.setting!==undefined&&!['indoor','outdoor','mixed','unknown'].includes(d.setting)||d.booking!==undefined&&!['available','unavailable','required','unknown'].includes(d.booking)||d.providerIds!==undefined&&(!Array.isArray(d.providerIds)||d.providerIds.length>12||!d.providerIds.every(id=>bounded(id,300))))throw Error('Ongeldige aanvullende bezoekinformatie');
-      for(const [value,max] of [[d.parking,1500],[d.accessibility,1500],[d.dogText,1500],[d.priceShort,60],[d.phone,80]])if(value!==undefined&&!bounded(value,max))throw Error('Ongeldige extra bezoektekst');
-      for(const url of [d.parkingSource,d.accessibilitySource])if(url!==undefined&&!validWeb(url))throw Error('Ongeldige extra bezoekbron');
+      for(const [value,max] of [[d.parking,1500],[d.accessibility,1500],[d.dogText,1500],[d.dogOffLeashText,1500],[d.priceShort,60],[d.phone,80]])if(value!==undefined&&!bounded(value,max))throw Error('Ongeldige extra bezoektekst');
+      for(const url of [d.parkingSource,d.accessibilitySource,d.dogOffLeashSource,d.routeUrl])if(url!==undefined&&!validWeb(url))throw Error('Ongeldige extra bezoekbron');
+      if(d.dogOffLeash!==undefined&&!['yes','no','partial','unknown'].includes(d.dogOffLeash))throw Error('Ongeldige losloopstatus');
+      if(d.routeKm!==undefined&&d.routeKm!==null&&(!Number.isFinite(d.routeKm)||d.routeKm<=0||d.routeKm>10000))throw Error('Ongeldige routeafstand');
       if(!d.opening||!d.membership||!['open','closed','unknown'].includes(d.opening.status)||!['yes','no','unknown'].includes(d.membership.status)||!dateOrEmpty(d.opening.date)||!dateOrEmpty(d.membership.checkedOn)||!dateOrEmpty(d.eventFrom)||!dateOrEmpty(d.eventTo)||![d.website,d.priceSource,d.dogSource,d.opening.source,d.membership.source].every(validWeb))throw Error('Ongeldige bezoekinformatie');
       for(const [value,max] of [[d.address,500],[d.description,700],[d.why,500],[d.price,1500],[d.duration,1000],[d.opening.text,3000],[d.membership.card,120],[d.membership.text,3000]])if(!bounded(value,max))throw Error('Ongeldige bezoektekst');
     }

@@ -2552,3 +2552,60 @@ html[data-theme=dark] .rm219-menu-list .rm219-menu-keep{color:#9df3b6}html[data-
  .rm220-interest-icon{width:27px;height:27px}
  #content .rm220-searchbody button{font-size:16px}
 }
+/* 0.2.21: compact, high contrast, no extra primary tabs. */
+.rm221-modes{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0}
+.rm221-mode{background:var(--surface,#e8edf2);border:1px solid var(--line,#8292a4);color:inherit;min-height:44px;padding:6px 8px;font-weight:700;white-space:normal;overflow-wrap:normal}
+.rm221-mode.active{background:#5632a5;color:#fff;border-color:#5632a5}
+.rm221-interest-list,.rm221-filter-form{display:grid;gap:6px;min-width:0}
+.rm221-group,.rm221-possible,.rm221-map-list,.rm221-book-panel details{border:1px solid var(--line,#9ba9b9);border-radius:9px;padding:0;overflow:hidden}
+.rm221-group summary,.rm221-possible summary,.rm221-map-list summary,.rm221-book-panel summary{display:flex;align-items:center;gap:8px;padding:7px 10px;min-height:44px;font-weight:700;cursor:pointer;list-style:none}
+.rm221-group summary:after,.rm221-possible summary:after,.rm221-map-list summary:after,.rm221-book-panel summary:after{content:"⌄";margin-left:auto}
+.rm221-group[open] summary:after,.rm221-possible[open] summary:after,.rm221-map-list[open] summary:after,.rm221-book-panel [open] summary:after{content:"⌃"}
+.rm221-group>div{padding:4px 10px;display:grid;gap:2px}
+.rm221-count{margin-left:auto;font-weight:600}
+.rm221-check{display:flex;align-items:center;gap:10px;min-height:44px;line-height:1.18;text-decoration:none!important;padding:3px 6px}
+.rm221-check span{text-decoration:none!important;overflow-wrap:normal}
+.rm221-check input{width:25px;height:25px;flex:0 0 25px;accent-color:#0c6354}
+.rm221-filter-form>label:not(.rm221-check){display:grid;gap:3px;min-width:0}
+.rm221-filter-form input,.rm221-filter-form select{min-width:0;max-width:100%}
+.rm221-quick{display:flex;flex-wrap:wrap;gap:5px}
+.rm221-quick button{min-height:44px;padding:4px 9px}
+.rm221-thumb{width:56px;height:56px;object-fit:cover;border-radius:6px;flex:0 0 56px;min-width:0;display:block}
+.rm219d-rowhit:has(.rm221-thumb)>.rm219d-typeicon{display:none}
+.rm221-missing{color:inherit;font-weight:600;line-height:1.2;font-size:.88em;overflow-wrap:anywhere}
+.rm221-subtype{display:block;margin:4px 0}
+.rm221-mapwrap{min-width:0}
+.rm221-map{width:min(100%,645px,67.5dvh);aspect-ratio:1.5;margin-inline:auto;max-height:none;background:#d9e0e5!important;background-image:none!important;isolation:isolate}
+.rm221-map .rm219e-tile{width:50%;height:75%;min-width:0;max-width:none;position:absolute;object-fit:fill}
+.rm221-map-error{display:none}
+.rm221-map.rm219e-tiles-missing{display:none}
+.rm221-mapwrap:has(.rm219e-tiles-missing) .rm221-map-error{display:block}
+.rm221-map-card,.rm221-book-row,.rm221-book-ref{display:flex;align-items:center;gap:8px;min-width:0;padding:8px;border:1px solid var(--line,#a9b5c2);border-radius:9px}
+.rm221-map-card>div,.rm221-book-row>span:nth-child(2),.rm221-book-ref>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.rm221-map-card small,.rm221-book-row small{display:block;font-size:.85em}
+.rm221-map-card button{flex:0 0 auto}
+.rm221-map-list button,.rm221-map-fallback details button{display:block;width:100%;text-align:left;min-height:44px}
+.rm221-map-fallback{border:1px solid var(--line,#a9b5c2);padding:10px;border-radius:8px;margin-block:6px}
+.rm221-book-panel h2{margin:8px 0 5px}
+.rm221-book-row{width:100%;background:transparent;text-align:left;color:inherit;min-height:56px}
+.rm221-book-row strong{display:block}
+.rm221-book-panel{margin-bottom:12px}
+.rm221-book-field{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;padding:6px 0;border-bottom:1px solid var(--line,#a7b2bd);overflow-wrap:anywhere}
+.rm221-book-field span{min-width:0}
+.rm221-book-ref p{margin:3px 0;font-weight:700}
+.rm221-booking .dialog-actions,.rm221-today-actions{display:flex;flex-wrap:wrap;gap:6px}
+.rm221-link-row{padding:6px;border-bottom:1px solid var(--line,#a7b2bd)}
+.rm221-link-row strong{display:block}
+@media(max-width:600px){.rm221-thumb{width:48px;height:48px;flex-basis:48px}.rm221-mode{font-size:clamp(14px,4.1vw,20px)}.rm221-book-field{display:grid;grid-template-columns:1fr}.rm221-booking .dialog-actions button{flex:1}.rm221-group .rm219-group-label{min-width:0;flex:1}.rm221-group summary{padding:5px 8px}.rm221-map .rm219e-pin{width:40px;height:40px}.rm221-map-card{flex-wrap:wrap}.rm221-map-card>div{flex:1 1 53%}.rm221-filter-form>label{font-size:inherit}}
+.rm219r-maplayout:has(.rm219e-tiles-missing) .rm219e-map{display:none}
+.rm219r-maplayout:has(.rm219e-tiles-missing) .rm219e-maptools:before{content:"Kaart niet geladen. Kies locaties in de lijst.";display:block;font-weight:700}
+.rm219e-maplegend>summary{font-weight:700;min-height:44px;cursor:pointer;padding:8px}
+/* Compact history and compare: no stretched two-column paragraphs. */
+.rm221b-history-row{display:flex;gap:.5rem;align-items:flex-start;padding:.5rem 0;border-bottom:1px solid var(--line);min-width:0}
+.rm221b-history-row>div:first-child,.rm221b-compare>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.rm221b-history-row>div:last-child{display:flex;flex-direction:column;gap:.2rem}
+.rm221b-history-row small,.rm221b-compare small{display:block}
+.rm221b-compare{display:flex;gap:.5rem;padding:.5rem 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.rm221b-compare p{margin:.3rem 0;overflow-wrap:break-word}
+.rm221b-tools{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.4rem}
+.rm221b-tools button{flex:1;min-height:44px}

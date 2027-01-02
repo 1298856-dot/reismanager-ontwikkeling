@@ -1,7 +1,7 @@
 "use strict";
-const CACHE='reismanager-kluis-test-shell-0.2.21-release-b';
+const CACHE='reismanager-kluis-test-shell-0.2.24-release';
 const ROOT=new URL('./',self.location.href);
-const urls=['./','./index.html','./style.css?v=v0221-release-b','./storage.js?v=v0221-release-b','./archive.js?v=v0221-release-b','./cloud-encrypted.js?v=v0221-release-b','./vault-bridge.js?v=v0221-release-b','./vault-session.mjs','./vault-v2.mjs','./sealed-workspace.mjs','./app.js?v=v0221-release-b','./bz-public.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
+const urls=['./','./index.html','./style.css?v=v0224-release','./storage.js?v=v0224-release','./archive.js?v=v0224-release','./cloud-encrypted.js?v=v0224-release','./vault-bridge.js?v=v0224-release','./vault-session.mjs','./vault-v2.mjs','./sealed-workspace.mjs','./app.js?v=v0224-release','./bz-public.json','./manifest.webmanifest','./icon-192.png','./icon-512.png'].map(x=>new URL(x,ROOT).href);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(urls))));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('reismanager-kluis-test-shell-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{
